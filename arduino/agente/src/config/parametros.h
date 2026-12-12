@@ -45,7 +45,10 @@ struct Parametros {
   // Compensación por batería: todo PWM se escala por (v_ref - v_caida) / (V_bat - v_caida), así el motor recibe
   // en promedio lo mismo que con el pack en v_ref y t_celda no depende de la carga. En centésimas de voltio.
   int v_ref     = 780;  // pack con que se calibró (7.80 V); 0 = sin compensación
-  int v_caida   = 200;  // lo que se come el driver: ~2 V el L298N, ~0.3 V un DRV8833 o TB6612
+  int v_caida   = 30;   // lo que se come el driver: ~2 V el L298N (200), ~0.3 V el DRV8833 o TB6612 (30)
+  // Voltaje máximo en promedio para los motores (N20 de 6 V), en centésimas. Con el DRV8833 el motor recibe casi
+  // todo el pack (8.4 V lleno): el PWM se limita a v_motor / (V_bat - v_caida). 0 = sin límite.
+  int v_motor   = 600;
 };
 
 struct DefParametro {
@@ -70,5 +73,5 @@ const DefParametro DEF_PARAMETROS[] = {
   {"t_pulso", &Parametros::t_pulso},
   {"kr", &Parametros::kr},               {"imu_signo", &Parametros::imu_signo},
   {"bat_k", &Parametros::bat_k},           {"v_ref", &Parametros::v_ref},
-  {"v_caida", &Parametros::v_caida},
+  {"v_caida", &Parametros::v_caida},       {"v_motor", &Parametros::v_motor},
 };

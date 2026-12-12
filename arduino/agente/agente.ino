@@ -113,15 +113,6 @@ void logf(const char* fmt, ...) {
 
 // ---------- motores ----------
 
-void parar() {
-  analogWrite(PIN_DER_EN, 0);
-  analogWrite(PIN_IZQ_EN, 0);
-  digitalWrite(PIN_DER_AD, LOW);
-  digitalWrite(PIN_DER_AT, LOW);
-  digitalWrite(PIN_IZQ_AD, LOW);
-  digitalWrite(PIN_IZQ_AT, LOW);
-}
-
 // Voltaje del pack filtrado (~1 s): la compensación sigue la carga, no las caídas de cada arranque (si siguiera
 // esas, subir el PWM haría caer más el pack). Lo actualiza atenderBateria().
 float vBat = 0;
@@ -132,11 +123,79 @@ float factorBat() {
   return (par.v_ref / 100.0f - caida) / (vBat - caida);
 }
 
+// PWM máximo para que el motor no reciba en promedio más de v_motor (N20 de 6 V). Con el DRV8833 le llega casi
+// todo el pack; sin lectura de batería supone el pack lleno (8.4 V), que es el caso más exigente.
+int pwmMax() {
+  if (par.v_motor <= 0) return 255;
+  float disponible = (vBat >= 5.0f ? vBat : 8.4f) - par.v_caida / 100.0f;
+  if (disponible <= 0) return 255;
+  return constrain((int)(255.0f * par.v_motor / 100.0f / disponible), 0, 255);
+}
+
+int ajustarPwm(int pwm) { return constrain((int)lroundf(abs(pwm) * factorBat()), 0, pwmMax()); }
+
+#if DRIVER_DRV8833
+// DRV8833 en "slow decay": una entrada fija en alto y PWM invertido en la otra. Así la velocidad queda
+// proporcional al PWM y en la parte apagada de cada ciclo el motor frena en vez de rodar libre.
+// Siempre analogWrite en estos pines: en el ESP32, después de un analogWrite el digitalWrite puede no tomar.
+void salida(uint8_t inAd, uint8_t inAt, int pwm) {
+  int d = ajustarPwm(pwm);
+  if (pwm > 0) {
+    analogWrite(inAd, 255);
+    analogWrite(inAt, 255 - d);
+  } else if (pwm < 0) {
+    analogWrite(inAd, 255 - d);
+    analogWrite(inAt, 255);
+  } else {
+    analogWrite(inAd, 0);   // las dos en bajo: rueda libre
+    analogWrite(inAt, 0);
+  }
+}
+
+void motorDer(int pwm) { salida(PIN_DER_AD, PIN_DER_AT, pwm); }
+void motorIzq(int pwm) { salida(PIN_IZQ_AD, PIN_IZQ_AT, pwm); }
+
+void parar() {
+  motorDer(0);
+  motorIzq(0);
+}
+
+// Las dos entradas en alto: freno en corto. Con el DRV8833 (MOSFET) sí frena firme, no como el L298N.
+void frenoCorto() {
+  analogWrite(PIN_DER_AD, 255);
+  analogWrite(PIN_DER_AT, 255);
+  analogWrite(PIN_IZQ_AD, 255);
+  analogWrite(PIN_IZQ_AT, 255);
+}
+#else
 void motor(uint8_t en, uint8_t inAd, uint8_t inAt, int pwm) {
   digitalWrite(inAd, pwm > 0);
   digitalWrite(inAt, pwm < 0);
-  analogWrite(en, constrain((int)lroundf(abs(pwm) * factorBat()), 0, 255));
+  analogWrite(en, ajustarPwm(pwm));
 }
+
+void motorDer(int pwm) { motor(PIN_DER_EN, PIN_DER_AD, PIN_DER_AT, pwm); }
+void motorIzq(int pwm) { motor(PIN_IZQ_EN, PIN_IZQ_AD, PIN_IZQ_AT, pwm); }
+
+void parar() {
+  analogWrite(PIN_DER_EN, 0);
+  analogWrite(PIN_IZQ_EN, 0);
+  digitalWrite(PIN_DER_AD, LOW);
+  digitalWrite(PIN_DER_AT, LOW);
+  digitalWrite(PIN_IZQ_AD, LOW);
+  digitalWrite(PIN_IZQ_AT, LOW);
+}
+
+// Freno activo del L298N: las dos entradas en HIGH cortocircuitan el motor (débil con transistores bipolares).
+void frenoCorto() {
+  digitalWrite(PIN_DER_AD, HIGH);
+  digitalWrite(PIN_DER_AT, HIGH);
+  digitalWrite(PIN_IZQ_AD, HIGH);
+  digitalWrite(PIN_IZQ_AT, HIGH);
+  analogWrite(PIN_DER_EN, 255);
+  analogWrite(PIN_IZQ_EN, 255);
+}
+#endif
 
 int ultDer = 0, ultIzq = 0;   // último PWM pedido, para saber hacia dónde frenar
 
@@ -144,26 +203,21 @@ int ultDer = 0, ultIzq = 0;   // último PWM pedido, para saber hacia dónde fre
 void ruedas(int der, int izq) {
   ultDer = der;
   ultIzq = izq;
-  motor(PIN_DER_EN, PIN_DER_AD, PIN_DER_AT, der);
-  motor(PIN_IZQ_EN, PIN_IZQ_AD, PIN_IZQ_AT, izq);
+  motorDer(der);
+  motorIzq(izq);
 }
 
 int signo(int v) { return (v > 0) - (v < 0); }
 
 // Con pwm_freno > 0: contramarcha (cada rueda al revés de como iba), que para casi en seco.
-// Si no, freno activo del L298N: las dos entradas en HIGH cortocircuitan el motor.
+// Con pwm_freno = 0: freno en corto (firme con el DRV8833; débil con el L298N).
 void frenar() {
   if (par.pwm_freno > 0) {
-    motor(PIN_DER_EN, PIN_DER_AD, PIN_DER_AT, -signo(ultDer) * par.pwm_freno);
-    motor(PIN_IZQ_EN, PIN_IZQ_AD, PIN_IZQ_AT, -signo(ultIzq) * par.pwm_freno);
+    motorDer(-signo(ultDer) * par.pwm_freno);
+    motorIzq(-signo(ultIzq) * par.pwm_freno);
     return;
   }
-  digitalWrite(PIN_DER_AD, HIGH);
-  digitalWrite(PIN_DER_AT, HIGH);
-  digitalWrite(PIN_IZQ_AD, HIGH);
-  digitalWrite(PIN_IZQ_AT, HIGH);
-  analogWrite(PIN_DER_EN, 255);
-  analogWrite(PIN_IZQ_EN, 255);
+  frenoCorto();
 }
 
 // ---------- sensores ----------
@@ -888,7 +942,11 @@ void atenderTcp() {
 // ---------- setup / loop ----------
 
 void setup() {
+#if DRIVER_DRV8833
+  uint8_t pines[] = {PIN_DER_AD, PIN_DER_AT, PIN_IZQ_AD, PIN_IZQ_AT};
+#else
   uint8_t pines[] = {PIN_DER_EN, PIN_IZQ_EN, PIN_DER_AD, PIN_DER_AT, PIN_IZQ_AD, PIN_IZQ_AT};
+#endif
   for (uint8_t p : pines) pinMode(p, OUTPUT);
   parar();
   Serial.begin(115200);
