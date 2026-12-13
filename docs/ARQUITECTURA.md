@@ -15,7 +15,7 @@ Objetivos del diseño:
   maps/*.txt ──► enviar.py ──Wi-Fi──►  COMANDOS     (MAPA ... FIN, PLAN, GO, SET ...)
   (Python: referencia,                     │  mapa
    simulador, comparación)                 ▼
-                                       PLANIFICADOR (BFS a bordo; misma ruta que Python)
+                                       PLANIFICADOR (BFS o A* a bordo; misma ruta que Python)
                                            │  ruta: "F F L F R"
                                            ▼
                                        EJECUTOR     (sigue la ruta, corrige con sensores, log)
@@ -81,7 +81,9 @@ El estado de búsqueda es **`(fila, col, orientación)`**, no solo la celda. Las
 
 Así la comparación del informe muestra diferencias reales que se pueden cronometrar con el carro.
 
-Heurística para A\*: distancia Manhattan, más 1 giro si la meta no queda en la dirección actual. Es admisible.
+Heurística para A\* (`pc/planners/astar.py`): distancia Manhattan, más 1 giro (`COSTO_GIRO`) si la meta no queda al frente, en línea recta en la dirección actual. Es admisible y consistente (lo verifica `test_comparar.py` en todos los estados de todos los mapas).
+
+`python -m pc.comparar` corre todos los algoritmos en todos los mapas y deja `resultados/comparacion.csv` con acciones, giros, costo, nodos expandidos y tiempo (mediana de 5 corridas) para el informe.
 
 ## 3. Python (PC): referencia y herramientas
 
@@ -107,16 +109,19 @@ Agregar un algoritmo es crear un archivo en `pc/planners/` con un `@registrar cl
 ```
 python -m pc.generar --filas 8 --cols 8 --ciclos 0.15     # genera un mapa aleatorio válido
 python -m pc.planear maps/fisicos/mapa1.txt --algo all     # tabla comparativa
+python -m pc.simulador maps/fisicos/mapa1.txt --algo bfs   # dibuja el mapa y anima la ruta (--texto: en la terminal)
+python -m pc.comparar                                      # todos los algoritmos en todos los mapas → resultados/comparacion.csv
 python -m pc.enviar maps/fisicos/mapa1.txt                 # manda el mapa al carro (o --puerto COM6)
 python -m pc.imprimir maps/fisicos/mapa1.txt               # PDF para el plotter y plano para armarlo
 ```
 
 **Tests** (`python -m pytest`):
 - todos los algoritmos dan rutas válidas, y los que prometen ser óptimos lo son (contra un Dijkstra de referencia);
-- `test_planner_cpp.py` compila el planificador del carro en el PC y exige **la misma ruta, costo y nodos expandidos** que `bfs.py` en todos los mapas, y los mismos errores con mapas malos;
+- `test_planner_cpp.py` compila los planificadores del carro en el PC y exige **la misma ruta, costo y nodos expandidos** que `bfs.py` y `astar.py` en todos los mapas y en 60 mapas aleatorios (con ciclos y empates, hasta 16x16), y los mismos errores con mapas malos;
 - `test_enviar.py` prueba el protocolo contra un carro simulado;
 - `test_imprimir.py` verifica que las piezas del PDF cubren exactamente las paredes, sin superponerse;
 - `test_generar.py` comprueba que los mapas generados son siempre solubles, respetan las propiedades del árbol/ciclos y reproducen semillas.
+
 ## 4. Firmware (ESP32-S3)
 
 El Arduino IDE solo compila lo que está en la carpeta del sketch y en `src/` (de forma recursiva). Por eso todo el código vive dentro de `agente/src/`.
@@ -127,10 +132,12 @@ arduino/agente/
 └── src/
     ├── config/
     │   ├── pines.h / pines_esp32s3.h
-    │   └── parametros.h        # valores por defecto (calibrados el 26/10/2026)
+    │   └── parametros.h        # valores por defecto (calibrados el 13/12/2026 con el DRV8833)
     ├── planner/                # sin Arduino.h: compila también en el PC
     │   ├── mapa.h/.cpp         # LectorMapa: valida la grilla línea por línea
-    │   └── bfs.h/.cpp          # BFS sobre (fila, col, orientación), arreglos estáticos
+    │   ├── busqueda.h          # Ruta, estados y acciones F/L/R compartidos por los planificadores
+    │   ├── bfs.h/.cpp          # BFS sobre (fila, col, orientación), arreglos estáticos
+    │   └── astar.h/.cpp        # A* con la misma heurística y desempate que astar.py (~60 KB estáticos)
     └── imu/
         └── mpu6050.h/.cpp      # giroscopio por I2C, sin librerías: integra el rumbo (eje Z)
 ```
@@ -180,12 +187,16 @@ Texto, una línea por comando, por `Serial` (115200) o por TCP en `192.168.4.1:2
 | `PLAN` | vuelve a calcular la ruta con el mapa guardado | ✅ |
 | `RUTA` | imprime la última ruta | ✅ |
 | `COSTO_GIRO <v>` | costo de L/R y vuelve a planear | ✅ |
+| `ALGO [bfs\|astar]` | algoritmo con el que planea (por defecto `bfs`); lo guarda y vuelve a planear. `pc.enviar --algo astar` lo usa | ⏳ falta probarlo en el carro |
 | `INFO` / `STOP` | estado (incluye `imu=ok/no` y la causa del último reinicio) / parar motores | ✅ |
-| `GO` | recorre la ruta desde la celda de inicio; calibra el giroscopio al arrancar (carro quieto) | ✅ probado el 26/10: 6 de 6 en la meta con la configuración final (~14 s) |
+| `GO` | recorre la ruta desde la celda de inicio; calibra el giroscopio al arrancar (carro quieto) | ✅ probado el 26/10 (L298N, ~14 s) y el 13/12 con el DRV8833: ruta A 16,9 s 7/7, ruta B 20,9 s 9/9 |
+| `VOLVER` | después de un `GO` que llegó a la meta, planea y recorre el camino a la salida y queda mirando como arrancó | ✅ |
 | `PASO F [n]` / `PASO L` / `PASO R` / `PASO A` | un movimiento suelto, para calibrar (`A` = avanzar hasta la línea y alinearse) | ✅ probado |
 | `SET <param> <valor>` / `GET` / `SAVE` | parámetros de `src/config/parametros.h` | ✅ probado |
 | `SENS` / `SENS ON` / `SENS OFF` | lectura de los 3 sensores (`STOP` no apaga el modo continuo: `SENS OFF`) | ✅ probado |
-| `IMU` / `IMU ON` / `IMU OFF` / `IMU CAL` | rumbo del giroscopio / continuo / recalibrar el sesgo (carro quieto) | ✅ probado |
+| `IMU` / `IMU ON` / `IMU OFF` / `IMU CAL` / `IMU DIAG` | rumbo del giroscopio / continuo / recalibrar el sesgo (carro quieto) / diagnóstico del MPU | ✅ probado |
+| `BAT` / `BAT CAL <voltios>` | voltaje del pack y factor de compensación / calibrar `bat_k` con el multímetro | ✅ calibrado el 13/12 (`bat_k=3435`) |
+| `MOTOR DER\|IZQ <pwm> [ms]` | mueve una sola rueda (para comprobar lados y sentidos) | ✅ probado el 13/12 |
 | `RED_SSID <nombre>` / `RED_CLAVE <clave>` / `RED [CONECTAR\|BORRAR]` | hotspot al que se conecta además de su red propia (en Preferences) / estado e IP | ✅ probado con un S24 |
 
 Durante el `GO`, después de cada movimiento el log muestra `# rumbo=<grados> objetivo=<grados> pulsos=<n>`.
@@ -228,8 +239,15 @@ El PC solo observa: si se cae la red a mitad de un `GO`, el carro sigue y termin
 - **Giroscopio en su propia tarea** (500 Hz, prioridad 3): nada del loop frena la integración del rumbo.
 - **Calibración verificada:** si la desviación de las muestras pasa de 25 (crudo), el carro se movió: el `GO` reintenta una vez y si no, `ERR` y no arranca. Quieto da ~2. Al prender reintenta 3 veces. *(La detección de movimiento todavía no se probó con el carro moviéndose.)*
 - **Giroscopio caído:** 25 lecturas I2C fallidas seguidas → `# ERR el giroscopio dejó de responder` y giros por tiempo.
+- **Giroscopio reiniciado:** si una caída de voltaje reinicia el MPU, el I2C sigue respondiendo pero el chip queda dormido (`PWR_MGMT_1=0x40`), el giroscopio da 0 y el rumbo deriva a −sesgo/65.5 °/s. Cada ~50 ms se revisa `PWR_MGMT_1`: si cambió, se reconfigura y sale `# ERR el giroscopio se reinició`. `IMU DIAG` muestra los reinicios, la lectura cruda, las lecturas iguales seguidas y los fallos de I2C. Pasó una vez con el pack de 18650 (31/10/2026) y no se repitió en ~80 giros.
 - **Timeout:** si en 90 s no llegó a la meta, `STOP` y `ERR`.
 - **Hotspot:** si no lo encuentra en 20 s deja de buscarlo (mientras busca, salta de canal y la red propia se vuelve inestable). `RED CONECTAR` reintenta.
+
+### Batería
+
+- [Divisor V2](montaje-v2.md) de 24 kΩ desde el positivo conmutado y 10 kΩ a GND. GPIO 1 (ADC1) lee la unión, con 100 nF a GND. El factor nominal es 3,4 (`bat_k = 3400`). Al cambiar el circuito, recalibrar con `BAT CAL <voltios>` y `SAVE` antes de mover el carro.
+- `BAT` y `INFO` dan el voltaje. Mientras se mueve se lee cada 5 ms y al terminar cada movimiento sale `# bateria: min=X V`. Con el pack a 8.0 V en reposo: ~0.6 V de caída en los giros y ~0.36 V al avanzar (04/11/2026).
+- **Compensación:** todo PWM se escala por `(v_ref - v_caida) / (V_bat - v_caida)`, así el motor recibe en promedio lo mismo que con el pack en `v_ref` y `t_celda` no depende de la carga. `V_bat` se filtra (~1 s) para seguir la carga y no las caídas de cada arranque (si las siguiera, subir el PWM haría caer más el pack). `v_caida` es lo que se come el driver: ~2 V el L298N, ~0.3 V un DRV8833 o TB6612. `v_ref=0` la apaga; con la lectura por debajo de 5 V (divisor suelto) no compensa. `BAT` muestra el factor (`factor_pwm`). *(Prendida el 13/12/2026 con `v_ref=735`, `v_caida=30`; `t_celda` calibrado con ella.)*
 
 ### 4.7 Giros con giroscopio
 
@@ -237,11 +255,13 @@ Los giros por tiempo resultaron muy irregulares (±15-25°): dependen de las pil
 
 - El rumbo se integra en cada `loop()` (eje Z, ±500 °/s, filtro de 44 Hz). El sesgo se mide con el carro quieto al prender y al empezar cada `GO`; la deriva medida fue ~0.2° en 48 s.
 - En el `GO` el objetivo es **absoluto** (0°, 90°, 180°… desde la salida): el error de un giro no se arrastra al siguiente.
-- El giro corta a `90° - giro_antic_r` (derecha) o `90° - giro_antic_l` (izquierda) y frena; la inercia lo lleva el resto.
+- **Velocidad controlada:** con PWM fijo, la velocidad de giro variaba entre 105 y 300 °/s (el pack de 18650 cae con cada giro y se recupera en reposo, y el piso no es parejo), y con ella lo que se pasaba al cortar (6-39°). Ahora un PI con la velocidad del giroscopio pone el PWM: `giro_vel` °/s, que bajan linealmente a `giro_vel_min` en los últimos `giro_lento` grados (`kp_giro`, `ki_giro`; arranca en `pwm_giro` y puede ir en reversa para frenar).
+- El giro corta a `90° - giro_antic_r` (derecha) o `90° - giro_antic_l` (izquierda) y frena; la inercia lo lleva el resto. Cada corte deja en el log `# corte giro: falta vel pwm dur`.
 - Si al terminar el error pasa de `giro_tol`, da **pulsos** de `t_pulso` ms hacia el lado que falta (máximo 8). Los pulsos frenan sin contramarcha: con un pulso tan corto, la reversa deshace lo que giró.
 - Al avanzar, el giroscopio mantiene el rumbo: `kr` PWM por grado de desvío (máximo ±60). Los sensores laterales (`kp`) quedan de respaldo.
 - Protecciones: si el rumbo crece al revés del giro, para (`imu_signo` mal puesto); si no llega en 3 × `t_giro`, para. Si el giroscopio no responde al prender, los giros vuelven a ser por tiempo (`t_giro`).
-- Resultado (26/10/2026): giros a ±4° con 0-4 pulsos.
+- Resultado (26/10/2026, 4xAA, PWM fijo): giros a ±4° con 0-4 pulsos.
+- Resultado (31/10/2026, 18650, velocidad controlada, `antic` = 2 a los dos lados): R +0.6° ±1.9, L −1.5° ±0.5, sin pulsos. Se calibró con una vuelta completa a cada lado (4 R y 4 L) para que el desnivel del piso se promedie.
 
 ## 5. Laberinto físico
 
