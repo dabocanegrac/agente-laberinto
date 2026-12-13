@@ -18,7 +18,7 @@ agente-laberinto/
 ├── pc/                   # Python: referencia de los algoritmos, herramientas y tests
 │   ├── mapa.py           # leer y validar el mapa (grilla de 0/1)
 │   ├── modelo.py         # estado (fila, col, orientación), acciones F/L/R y costos
-│   ├── planners/         # un archivo por algoritmo (bfs.py, astar.py, ...)
+│   ├── planners/         # un archivo por algoritmo (bfs.py, dfs.py, astar.py, ...)
 │   ├── planear.py        # python -m pc.planear <mapa> --algo <nombre|all>
 │   ├── comparar.py       # python -m pc.comparar: todos los algoritmos en todos los mapas → resultados/
 │   ├── enviar.py         # python -m pc.enviar <mapa>: manda el mapa al carro
