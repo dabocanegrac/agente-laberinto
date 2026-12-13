@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1020" viewBox="0 0 1200 1020">
+<title>Soporte de cuatro escuadras para ESP32-CAM</title>
+<defs>
+<g id="par">
+<rect x="124" y="415" width="34" height="105" fill="#94a3b8"/>
+<path d="M124 415h11v105h-11" fill="#64748b"/>
+<path d="M87 415H220V274H206V401H87Z" fill="#1762aa"/>
+<path d="M129 390h24v11h-24zM137 401h8v42h-8z" fill="#283c50"/>
+<rect x="220" y="304" width="9" height="52" fill="#db9222"/>
+<path d="M229 272H347V388H229Z" fill="#a1e5d9" stroke="#008372" stroke-width="2"/>
+<rect x="229" y="272" width="14" height="116" fill="#008372"/>
+<circle cx="292" cy="330" r="12" fill="#30465c"/><path d="M285 330h14" stroke="white" stroke-width="3"/>
+<path d="M173 324h98v12h-98zM173 312h16v36h-16zM194 307h10v46h-10zM245 307h7v46h-7zM253 314h14v32h-14z" fill="#283c50"/>
+</g>
+<g id="washer"><rect x="-7" y="754" width="14" height="76" rx="4" fill="#91a4b6"/></g>
+</defs>
+<rect width="1200" height="1020" fill="#edf2f6"/>
+<g font-family="Arial, sans-serif" font-size="21" fill="#182e43">
+<text x="36" y="55" font-weight="bold" font-size="35">Pivote de la cámara con cuatro escuadras en L</text>
+<g font-weight="bold"><text x="38" y="97" fill="#1762aa">2 fijas sobre los pilares</text><text x="352" y="97" fill="#008372">2 móviles detrás de la baquelita</text><text x="765" y="97" fill="#a56300">2 arandelas de caucho</text></g>
+<g fill="white"><rect x="25" y="123" width="724" height="479" rx="18"/><rect x="767" y="123" width="408" height="479" rx="18"/><rect x="25" y="619" width="1150" height="376" rx="18"/></g>
+<text x="51" y="165" font-weight="bold">1   Vista frontal con la cámara vertical</text>
+<text x="51" y="198">La baquelita se muestra transparente para ver las uniones.</text>
+<use href="#par"/><use href="#par" transform="translate(774 0) scale(-1 1)"/>
+<rect x="247" y="237" width="280" height="185" rx="6" fill="#008372" fill-opacity=".06" stroke="#008372" stroke-width="3" stroke-dasharray="8 5"/>
+<rect x="347" y="250" width="80" height="159" rx="5" fill="#234457"/>
+<circle cx="387" cy="330" r="29" fill="#101e30" stroke="#637f94" stroke-width="6"/><circle cx="380" cy="322" r="8" fill="#bceef6"/>
+<path d="M54 330H719" stroke="#cb6024" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="60" y="315">Eje común</text>
+<path d="M292 344V456H337M141 488H213" fill="none" stroke="#435d72" stroke-width="2"/>
+<text x="346" y="463">Tornillo de la baquelita</text>
+<text x="220" y="495">Pilar roscado</text>
+<text x="52" y="559">Los pies azules apuntan hacia afuera. Las alas verdes</text>
+<text x="52" y="585">apuntan hacia el centro y sostienen la baquelita.</text>
+<text x="789" y="165" font-weight="bold">2   Vista lateral</text>
+<text x="789" y="199">Frente del carro →</text>
+<rect x="901" y="428" width="34" height="91" fill="#94a3b8"/>
+<rect x="854" y="267" width="128" height="161" rx="4" fill="#1762aa"/>
+<g transform="translate(918 330) rotate(45)">
+<rect x="-51" y="-57" width="110" height="114" fill="#008372" fill-opacity=".85" stroke="#00564d" stroke-width="2"/>
+<rect x="59" y="-87" width="10" height="174" fill="#795436"/>
+<rect x="75" y="-75" width="13" height="150" fill="#234457"/>
+<rect x="88" y="-21" width="24" height="42" fill="#101e30"/>
+<path d="M112 0H258" stroke="#008372" stroke-width="4"/><path d="M258 -9L277 0 258 9Z" fill="#008372"/>
+</g>
+<circle cx="918" cy="330" r="19" fill="#dae3ea"/><circle cx="918" cy="330" r="13" fill="#26394b"/>
+<path d="M918 330H1133" stroke="#60788b" stroke-dasharray="6 5" stroke-width="2"/>
+<path d="M1053 330A135 135 0 0 1 1013.46 425.46" fill="none" stroke="#008372" stroke-width="3"/>
+<text x="1065" y="389" font-weight="bold">45°</text>
+<text x="789" y="556">Inclina la parte superior hacia delante.</text>
+<text x="789" y="583">Prueba el ángulo antes de apretar.</text>
+<text x="52" y="662" font-weight="bold">3   Pivote izquierdo en despiece · arma el derecho en espejo</text>
+<text x="52" y="696">Desde afuera hacia el centro del carro →</text>
+<path d="M67 792H1125" stroke="#9aaebf" stroke-width="2" stroke-dasharray="7 6"/>
+<path d="M82 763h24v20h121v18H106v20H82Z" fill="#30465c"/>
+<use href="#washer" x="299"/>
+<path d="M374 840H452V742H435V823H374Z" fill="#1762aa"/>
+<rect x="576" y="750" width="19" height="84" rx="5" fill="#db9222"/>
+<path d="M716 840H733V758H798V741H716Z" fill="#008372"/>
+<use href="#washer" x="895"/>
+<path d="M1027 759H1072L1085 770V814L1072 825H1027Z" fill="#30465c"/>
+<path d="M421 792H462M566 792H604M706 792H742M1027 792H1085" stroke="white" stroke-width="12"/>
+<g text-anchor="middle" font-size="19" font-weight="bold">
+<text x="151" y="874">Tornillo M3</text><text x="299" y="874">Arandela</text><text x="443" y="874" fill="#1762aa">Fija</text><text x="585" y="874" fill="#a56300">Caucho</text><text x="725" y="874" fill="#008372">Móvil</text><text x="895" y="874">Arandela</text><text x="1056" y="874">Tuerca</text>
+<text x="299" y="898">plana</text><text x="895" y="898">plana</text><text x="1056" y="898">autofrenante</text>
+</g>
+<text x="51" y="943">Elige el largo del tornillo según el espesor del conjunto. Deja dos hilos de rosca visibles tras la tuerca.</text>
+<text x="51" y="974" fill="#52677b">Esquema sin escala. Confirma la rosca de los pilares y el espacio de giro antes de perforar.</text>
+</g></svg>
