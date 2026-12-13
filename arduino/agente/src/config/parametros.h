@@ -41,7 +41,7 @@ struct Parametros {
   int t_pulso   = 40;   // ms de cada pulso de corrección (a pwm_giro)
   int kr        = 8;    // PWM por grado de desvío del rumbo al avanzar (0 = no corregir con el giroscopio)
   int imu_signo = 1;    // 1 = chip hacia arriba; -1 si quedó boca abajo (el rumbo crece al revés)
-  int bat_k     = 4000; // V_bat = V_pin * bat_k / 1000 (divisor 6.6k/2.2k = 4.0); lo ajusta BAT CAL <voltios>
+  int bat_k     = 3400; // V_bat = V_pin * bat_k / 1000 (divisor 24k/10k = 3.4); lo ajusta BAT CAL <voltios>
   // Compensación por batería: todo PWM se escala por (v_ref - v_caida) / (V_bat - v_caida), así el motor recibe
   // en promedio lo mismo que con el pack en v_ref y t_celda no depende de la carga. En centésimas de voltio.
   int v_ref     = 780;  // pack con que se calibró (7.80 V); 0 = sin compensación

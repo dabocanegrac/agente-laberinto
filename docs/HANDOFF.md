@@ -1,3 +1,36 @@
+# Retomar el carro · 13 de diciembre de 2026
+
+Rama `hardware/drv8833`. Objetivo para el lunes 14: recuperar primero la navegación con el DRV, luego integrar la cámara para detectar las líneas negras del laberinto. El historial de octubre al final describe el montaje anterior.
+
+**Siguiente paso: conectar los sensores con batería y USB desconectados.** Daniel confirmó la conexión del DRV al shield. Falta confirmar las borneras de potencia y motores, el cable de señal del divisor y la versión cargada en las placas. Aún no hay prueba de movimiento con el nuevo driver.
+
+## Lo que quedó montado
+
+- Dos 18650 en serie, BMS 2S, fusible y general. Desde la salida del general se alimentan el jack del shield, el divisor, el regulador de cámara y la entrada del interruptor de motores. Solo este último corta VM. El positivo del regulador se soldó a la entrada de ese interruptor.
+- Retorno común en P− del BMS para jack, DRV y regulador. El divisor toma GND del shield. Sin conectar el jack faltaba esa referencia. Hubo una lectura inicial de 3,32 V en el BMS con 7,5 V en el portapilas. Se recuperó sin diagnóstico confirmado. Si reaparece, comparar B+/B−, las dos celdas y P+/P− antes de encender.
+- [Adaptador DRV](adaptador-drv.png) soldado en baquelita de 30 × 70 mm, zócalos B9–I9 y B15–I15, tira macho B7–I7, tres borneras y condensador en VM. Puentes de señal comprobados sin cortos. Un 104 entre los ojales de cada N20. Un motor midió 16 Ω en reposo. Aislar la cara de soldaduras y fijar sin flexionar.
+- Divisor soldado con 24 kΩ arriba (23,4 medidos) y 10 kΩ abajo (9,8 medidos), 104 en paralelo con la inferior. Factor calculado 3,388. Confirmar señal a GPIO 1.
+- Regulador de cámara fijo de 5 V / 3 A según especificación indicada, entrada soldada con 470 µF / 50 V. Salida pendiente de cablear al montar el zócalo. Mantener separados los positivos de 5 V del shield y la cámara.
+
+## Pruebas iniciales sin carga
+
+| Punto | Multímetro | Falta verificar |
+|---|---:|---|
+| Alimentación del DRV con interruptor activo | 7,42 V | Polaridad en VM y tensión al arrancar |
+| Señal del divisor a GND del shield | 2,16 V | Comparar simultáneamente con el jack y calibrar |
+| Salida del regulador fijo | 5,05 V | Medir en la CAM transmitiendo y con motores activos |
+
+## Orden de trabajo
+
+1. TCRT5000 a 3,3 V y GND, AO izquierdo/central/derecho a GPIO 4/5/6, DO libre. GY-521 a 3,3 V y GND, SDA 9 y SCL 10. Confirmar lecturas de blanco/cinta y giro antes de navegar.
+2. Revisar tira del DRV de B7 a I7 en orden: GND, libre, BIN2→18, BIN1→17, STBY→3V3, AIN1→15, AIN2→16, libre. Verificar continuidad con el módulo retirado y sin alimentación. Motor derecho AO1/AO2, izquierdo BO1/BO2. Ver [pines](../arduino/agente/src/config/pines_esp32s3.h).
+3. Con el pack desconectado, cargar el firmware de [agente](../arduino/agente) según el README. El código selecciona DRV8833. Revisar ajustes persistidos, en particular `v_motor=600` y `v_caida=30`. Retirar USB para probar con batería. Con motores apagados ejecutar `SET bat_k 3400`, `BAT`, `BAT CAL <voltios del jack>`, `BAT`, `SAVE`. Usar el voltaje medido en ese momento con punto decimal.
+4. Ruedas elevadas, probar cada motor brevemente a baja potencia y confirmar sentidos. Recalibrar avance y giros en piso. Conservar una versión funcional antes de integrar visión.
+5. [Montaje y pivote](montaje-v2.md). Zócalo de dos tiras de 8, 10 µF y 104 en paralelo junto a 5V/GND. Probar montaje trasero centrado, altura 15–18 cm e inclinación inicial 25–35° hacia abajo. Ajustar según imagen real de la siguiente celda. Sujetar el respaldo del sensor sin plegar el flex. Empezar sin flash.
+6. [Firmware CAM](../arduino/camara/camara.ino). TX14 → RX11 del S3, RX13 ← TX12 del S3, masa común. Probar [visor](http://192.168.4.50/) y ajustar regiones con cinta de 2 cm. Falta implementar en el S3 la consulta UART `PAREDES?` a 115200 y validar izquierda, derecha y fondo antes de usar la respuesta para navegar. Confirmar tamaño de celda del mapa real.
+
+---
+
 # Handoff: el carro recorre el laberinto impreso (26/10/2026)
 
 Esto es para seguir en otra máquina (con o sin Claude Code) sin perder el contexto.

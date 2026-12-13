@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="885" viewBox="0 0 1100 885">
+<title>Soporte frontal ajustable para ESP32-CAM</title>
+<rect width="1100" height="885" fill="#f1f5f9"/>
+<g font-family="Arial, sans-serif" fill="#142e45" font-size="18">
+<text x="36" y="50" font-size="31" font-weight="bold">ESP32-CAM   /   Montaje sobre la rueda loca</text>
+<text x="37" y="81">Propuesta ajustable · Medidas de ejemplo en cm · El dibujo no está a escala</text>
+<g fill="white"><rect x="28" y="108" width="455" height="419" rx="16"/><rect x="499" y="108" width="573" height="419" rx="16"/></g>
+<g font-weight="bold"><text x="51" y="146">01   De frente</text><text x="525" y="146">02   De lado · avance hacia la derecha →</text></g>
+<path d="M255 163V487" stroke="#94a3b8" stroke-dasharray="6 5"/>
+<g fill="#8295a7"><rect x="120" y="242" width="20" height="179"/><rect x="370" y="242" width="20" height="179"/><rect x="657" y="247" width="20" height="162"/></g>
+<path d="M70 414H440M530 407H716" stroke="#455d73" stroke-width="18"/>
+<g fill="#243749"><rect x="238" y="424" width="34" height="53" rx="13"/><circle cx="684" cy="455" r="22"/><circle cx="577" cy="430" r="47"/></g>
+<path d="M684 433V413" stroke="#455d73" stroke-width="9"/>
+<rect x="101" y="224" width="308" height="76" rx="6" fill="#ffcf86" stroke="#c37719"/>
+<rect x="191" y="191" width="128" height="151" rx="6" fill="#11675f"/>
+<path d="M202 202V331M308 202V331" stroke="#e5d6a8" stroke-width="5" stroke-dasharray="5 6"/>
+<rect x="239" y="271" width="32" height="47" fill="#ea963f"/>
+<rect x="225" y="232" width="60" height="60" fill="#172e3c"/>
+<circle cx="255" cy="262" r="23" fill="#46768c" stroke="#091922" stroke-width="7"/>
+<circle cx="248" cy="255" r="6" fill="white"/>
+<g fill="#455d73"><circle cx="130" cy="262" r="9"/><circle cx="380" cy="262" r="9"/></g>
+<path d="M159 227L140 186H57M130 357H183M258 456H296" stroke="#455d73" fill="none"/>
+<text x="56" y="181">Puente rígido</text><text x="191" y="364">Separador</text><text x="302" y="462">Rueda loca</text>
+<text x="255" y="505" text-anchor="middle">Centra el lente sobre el eje longitudinal.</text>
+<path d="M522 477H1050" stroke="#abbcca" stroke-width="3"/>
+<path d="M1005 477H1025" stroke="#111827" stroke-width="10"/>
+<g transform="translate(667 247) rotate(45)">
+<rect x="-9" y="-73" width="18" height="146" fill="#ffcf86"/>
+<rect x="13" y="-82" width="12" height="164" fill="#11675f"/>
+<rect x="25" y="-19" width="22" height="38" fill="#152f40"/>
+<circle r="10" fill="#455d73"/>
+</g>
+<path d="M700 280H1026M700 280V477" stroke="#8797a5" stroke-dasharray="5 5" fill="none"/>
+<path d="M700 280L897 477" stroke="#008777" stroke-width="4"/>
+<path d="M778 280A78 78 0 0 1 755 335" stroke="#008777" stroke-width="2" fill="none"/>
+<text x="788" y="321" fill="#007466" font-weight="bold">45°</text>
+<path d="M667 247L605 199H535" stroke="#455d73" fill="none"/>
+<text x="531" y="191">Pivote</text><text x="771" y="206">Inclina la placa completa</text><text x="771" y="232">con el puente.</text>
+<text x="714" y="382">h = 20</text><text x="912" y="454">Fondo</text>
+<path d="M700 488V498H897V488" stroke="#455d73" fill="none"/>
+<text x="799" y="519" text-anchor="middle">d = 20</text>
+<text x="38" y="567" font-weight="bold">Ajuste en el piso</text>
+<text x="38" y="597">Mide h desde el piso hasta el centro del lente y d desde su proyección en el piso hasta el punto de mira.</text>
+<text x="38" y="626">Ángulo bajo la horizontal = arctan(h / d). Comprueba la imagen antes de apretar los dos pivotes.</text>
+<rect x="28" y="650" width="1044" height="210" rx="16" fill="white"/>
+<text x="51" y="688" font-weight="bold">03   Desde arriba · celda de 24 cm</text>
+<text x="51" y="727">Carro quieto en el centro de su celda.</text>
+<text x="51" y="759">Apunta al centro de la siguiente y verifica</text>
+<text x="51" y="787">que veas ambas paredes laterales y el fondo.</text>
+<text x="51" y="825" fill="#007466">Ejemplo con el lente 4 cm delante del centro.</text>
+<rect x="608" y="673" width="164" height="164" fill="#edf2f7" stroke="#94a3b8"/>
+<rect x="639" y="714" width="102" height="82" rx="12" fill="#455d73"/>
+<circle cx="717" cy="755" r="10" fill="#ffcf86"/>
+<path d="M772 673H936V837H772" fill="#def5ef" stroke="#172e3c" stroke-width="12"/>
+<path d="M717 755H854" stroke="#008777" stroke-width="4"/><circle cx="854" cy="755" r="7" fill="#008777"/>
+<text x="951" y="761">Fondo</text><text x="854" y="708" text-anchor="middle">Izquierda</text><text x="854" y="816" text-anchor="middle">Derecha</text>
+</g></svg>
