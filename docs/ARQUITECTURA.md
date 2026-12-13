@@ -15,7 +15,7 @@ Objetivos del diseño:
   maps/*.txt ──► enviar.py ──Wi-Fi──►  COMANDOS     (MAPA ... FIN, PLAN, GO, SET ...)
   (Python: referencia,                     │  mapa
    simulador, comparación)                 ▼
-                                       PLANIFICADOR (BFS a bordo; misma ruta que Python)
+                                       PLANIFICADOR (BFS o A* a bordo; misma ruta que Python)
                                            │  ruta: "F F L F R"
                                            ▼
                                        EJECUTOR     (sigue la ruta, corrige con sensores, log)
@@ -115,7 +115,7 @@ python -m pc.imprimir maps/fisicos/mapa1.txt               # PDF para el plotter
 
 **Tests** (`python -m pytest`):
 - todos los algoritmos dan rutas válidas, y los que prometen ser óptimos lo son (contra un Dijkstra de referencia);
-- `test_planner_cpp.py` compila el planificador del carro en el PC y exige **la misma ruta, costo y nodos expandidos** que `bfs.py` en todos los mapas, y los mismos errores con mapas malos;
+- `test_planner_cpp.py` compila los planificadores del carro en el PC y exige **la misma ruta, costo y nodos expandidos** que `bfs.py` y `astar.py` en todos los mapas y en 60 mapas aleatorios (con ciclos y empates, hasta 16x16), y los mismos errores con mapas malos;
 - `test_enviar.py` prueba el protocolo contra un carro simulado;
 - `test_imprimir.py` verifica que las piezas del PDF cubren exactamente las paredes, sin superponerse.
 
@@ -129,10 +129,12 @@ arduino/agente/
 └── src/
     ├── config/
     │   ├── pines.h / pines_esp32s3.h
-    │   └── parametros.h        # valores por defecto (calibrados el 26/10/2026)
+    │   └── parametros.h        # valores por defecto (calibrados el 13/12/2026 con el DRV8833)
     ├── planner/                # sin Arduino.h: compila también en el PC
     │   ├── mapa.h/.cpp         # LectorMapa: valida la grilla línea por línea
-    │   └── bfs.h/.cpp          # BFS sobre (fila, col, orientación), arreglos estáticos
+    │   ├── busqueda.h          # Ruta, estados y acciones F/L/R compartidos por los planificadores
+    │   ├── bfs.h/.cpp          # BFS sobre (fila, col, orientación), arreglos estáticos
+    │   └── astar.h/.cpp        # A* con la misma heurística y desempate que astar.py (~60 KB estáticos)
     └── imu/
         └── mpu6050.h/.cpp      # giroscopio por I2C, sin librerías: integra el rumbo (eje Z)
 ```
@@ -182,12 +184,16 @@ Texto, una línea por comando, por `Serial` (115200) o por TCP en `192.168.4.1:2
 | `PLAN` | vuelve a calcular la ruta con el mapa guardado | ✅ |
 | `RUTA` | imprime la última ruta | ✅ |
 | `COSTO_GIRO <v>` | costo de L/R y vuelve a planear | ✅ |
+| `ALGO [bfs\|astar]` | algoritmo con el que planea (por defecto `bfs`); lo guarda y vuelve a planear. `pc.enviar --algo astar` lo usa | ⏳ falta probarlo en el carro |
 | `INFO` / `STOP` | estado (incluye `imu=ok/no` y la causa del último reinicio) / parar motores | ✅ |
-| `GO` | recorre la ruta desde la celda de inicio; calibra el giroscopio al arrancar (carro quieto) | ✅ probado el 26/10: 6 de 6 en la meta con la configuración final (~14 s) |
+| `GO` | recorre la ruta desde la celda de inicio; calibra el giroscopio al arrancar (carro quieto) | ✅ probado el 26/10 (L298N, ~14 s) y el 13/12 con el DRV8833: ruta A 16,9 s 7/7, ruta B 20,9 s 9/9 |
+| `VOLVER` | después de un `GO` que llegó a la meta, planea y recorre el camino a la salida y queda mirando como arrancó | ✅ |
 | `PASO F [n]` / `PASO L` / `PASO R` / `PASO A` | un movimiento suelto, para calibrar (`A` = avanzar hasta la línea y alinearse) | ✅ probado |
 | `SET <param> <valor>` / `GET` / `SAVE` | parámetros de `src/config/parametros.h` | ✅ probado |
 | `SENS` / `SENS ON` / `SENS OFF` | lectura de los 3 sensores (`STOP` no apaga el modo continuo: `SENS OFF`) | ✅ probado |
-| `IMU` / `IMU ON` / `IMU OFF` / `IMU CAL` | rumbo del giroscopio / continuo / recalibrar el sesgo (carro quieto) | ✅ probado |
+| `IMU` / `IMU ON` / `IMU OFF` / `IMU CAL` / `IMU DIAG` | rumbo del giroscopio / continuo / recalibrar el sesgo (carro quieto) / diagnóstico del MPU | ✅ probado |
+| `BAT` / `BAT CAL <voltios>` | voltaje del pack y factor de compensación / calibrar `bat_k` con el multímetro | ✅ calibrado el 13/12 (`bat_k=3435`) |
+| `MOTOR DER\|IZQ <pwm> [ms]` | mueve una sola rueda (para comprobar lados y sentidos) | ✅ probado el 13/12 |
 | `RED_SSID <nombre>` / `RED_CLAVE <clave>` / `RED [CONECTAR\|BORRAR]` | hotspot al que se conecta además de su red propia (en Preferences) / estado e IP | ✅ probado con un S24 |
 
 Durante el `GO`, después de cada movimiento el log muestra `# rumbo=<grados> objetivo=<grados> pulsos=<n>`.
@@ -238,7 +244,7 @@ El PC solo observa: si se cae la red a mitad de un `GO`, el carro sigue y termin
 
 - [Divisor V2](montaje-v2.md) de 24 kΩ desde el positivo conmutado y 10 kΩ a GND. GPIO 1 (ADC1) lee la unión, con 100 nF a GND. El factor nominal es 3,4 (`bat_k = 3400`). Al cambiar el circuito, recalibrar con `BAT CAL <voltios>` y `SAVE` antes de mover el carro.
 - `BAT` y `INFO` dan el voltaje. Mientras se mueve se lee cada 5 ms y al terminar cada movimiento sale `# bateria: min=X V`. Con el pack a 8.0 V en reposo: ~0.6 V de caída en los giros y ~0.36 V al avanzar (04/11/2026).
-- **Compensación:** todo PWM se escala por `(v_ref - v_caida) / (V_bat - v_caida)`, así el motor recibe en promedio lo mismo que con el pack en `v_ref` y `t_celda` no depende de la carga. `V_bat` se filtra (~1 s) para seguir la carga y no las caídas de cada arranque (si las siguiera, subir el PWM haría caer más el pack). `v_caida` es lo que se come el driver: ~2 V el L298N, ~0.3 V un DRV8833 o TB6612. `v_ref=0` la apaga; con la lectura por debajo de 5 V (divisor suelto) no compensa. `BAT` muestra el factor (`factor_pwm`). *(Flasheada el 04/11/2026; falta calibrar `t_celda` y `v_ref` con el laberinto.)*
+- **Compensación:** todo PWM se escala por `(v_ref - v_caida) / (V_bat - v_caida)`, así el motor recibe en promedio lo mismo que con el pack en `v_ref` y `t_celda` no depende de la carga. `V_bat` se filtra (~1 s) para seguir la carga y no las caídas de cada arranque (si las siguiera, subir el PWM haría caer más el pack). `v_caida` es lo que se come el driver: ~2 V el L298N, ~0.3 V un DRV8833 o TB6612. `v_ref=0` la apaga; con la lectura por debajo de 5 V (divisor suelto) no compensa. `BAT` muestra el factor (`factor_pwm`). *(Prendida el 13/12/2026 con `v_ref=735`, `v_caida=30`; `t_celda` calibrado con ella.)*
 
 ### 4.7 Giros con giroscopio
 
