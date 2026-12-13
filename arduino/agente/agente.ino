@@ -259,6 +259,9 @@ struct Ejecutor {
   float rumboAntes = 0;        // rumbo al empezar el giro o el último pulso
   bool forzado = false;        // el giro iba trabado y se subió a PWM 255
   float rumboObj = 0;          // rumbo que debería tener (giroscopio), en grados
+  int ladoLat = 0;             // corrección lateral en curso: -1 = está corrido a la izquierda, +1 a la derecha
+  unsigned long tLat = 0;      // última vez que un lateral vio la línea
+  int latIzq = 0, latDer = 0;  // veces que empezó una corrección lateral en el tramo (para el log)
   int paredesEsperadas = 0;    // tramos del recorrido que terminan contra una pared
   int paredesVistas = 0;       // de esos, en cuántos el frontal vio la línea
   unsigned long tGo = 0;
@@ -313,6 +316,8 @@ void empezarAvance(int n, bool alinear) {
   ej.alinear = alinear;
   ej.ajustarGiro = false;
   ej.pulsos = 0;
+  ej.ladoLat = 0;
+  ej.latIzq = ej.latDer = 0;
   if (!ej.enRuta) ej.rumboObj = imu::rumbo();   // PASO: mantener el rumbo con el que arranca
   ej.entrar(AVANZAR, (unsigned long)n * par.t_celda);
   led(20, 20, 20);
@@ -413,14 +418,32 @@ void avanzarCorrigiendo() {
   Lectura l = leerSensores();
   int base = aproximando() ? par.pwm_aprox : par.pwm;
   int der = base + par.comp, izq = base - par.comp;
+  // Llegando a una pared, sin memoria: si no, llega en diagonal y corrido de lado (pasó en la ruta A, 13/12).
+  bool conMemoria = imu::ok() && par.kr > 0 && par.lat_grados > 0 && !aproximando();
+  if (!conMemoria) ej.ladoLat = 0;
+  int lado = negro(l.izq) && !negro(l.der) ? -1 : (negro(l.der) && !negro(l.izq) ? 1 : 0);
+  if (conMemoria) {
+    unsigned long ahora = millis();
+    if (lado != 0) {
+      if (lado != ej.ladoLat) (lado < 0 ? ej.latIzq : ej.latDer)++;
+      ej.ladoLat = lado;
+      ej.tLat = ahora;
+    } else if (ej.ladoLat != 0 && ahora - ej.tLat > (unsigned long)par.t_lat) {
+      ej.ladoLat = 0;
+    }
+  }
   if (imu::ok() && par.kr > 0) {
+    // Corrido a la izquierda (ladoLat = -1): apuntar lat_grados a la derecha (rumbo +), y al revés.
+    float obj = ej.rumboObj - (conMemoria ? ej.ladoLat * par.lat_grados : 0);
     // desvio > 0: se torció a la derecha, así que la rueda derecha va más rápido para volver.
-    int c = constrain((int)(par.kr * (imu::rumbo() - ej.rumboObj)), -60, 60);
+    int c = constrain((int)(par.kr * (imu::rumbo() - obj)), -60, 60);
     der += c;
     izq -= c;
   }
-  if (negro(l.izq) && !negro(l.der)) der -= par.kp;        // se fue a la izquierda: girar a la derecha
-  else if (negro(l.der) && !negro(l.izq)) izq -= par.kp;   // se fue a la derecha: girar a la izquierda
+  if (!conMemoria) {
+    if (lado < 0) der -= par.kp;        // se fue a la izquierda: girar a la derecha
+    else if (lado > 0) izq -= par.kp;   // se fue a la derecha: girar a la izquierda
+  }
   // Con pwm_aprox y las dos correcciones, una rueda puede quedar bajo la zona muerta de los N20 y pararse
   // (el carro se arrastra y no llega a la pared): subir las dos lo mismo, sin cambiar la diferencia.
   int falta = par.pwm_min - min(der, izq);
@@ -533,7 +556,10 @@ void atenderEjecutor() {
             return;
           }
         }
-        if (imu::ok()) logf("# rumbo=%.1f objetivo=%.0f pulsos=%d", imu::rumbo(), ej.rumboObj, ej.pulsos);
+        if (imu::ok()) {
+          if (ej.ajustarGiro) logf("# rumbo=%.1f objetivo=%.0f pulsos=%d", imu::rumbo(), ej.rumboObj, ej.pulsos);
+          else logf("# rumbo=%.1f objetivo=%.0f lateral izq=%d der=%d", imu::rumbo(), ej.rumboObj, ej.latIzq, ej.latDer);
+        }
         siguienteAccion();
       }
       return;

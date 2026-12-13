@@ -12,7 +12,15 @@ struct Parametros {
   int pwm       = 168;  // PWM de avance (0-255)
   int pwm_giro  = 154;  // PWM con que arranca el giro y de los pulsos de corrección
   int comp      = 0;    // se suma a la rueda derecha y se resta a la izquierda (si se desvía sin líneas)
-  int kp        = 50;   // PWM que se le quita a una rueda cuando un sensor lateral pisa una línea
+  int kp        = 50;   // PWM que se le quita a una rueda cuando un sensor lateral pisa una línea (solo si
+                        // lat_grados = 0 o no hay giroscopio)
+  // Corrección lateral con memoria (13/12/2026). Los laterales van a 8 cm del centro y 11 cm adelante del eje:
+  // solo ven la línea con el carro corrido 2-4 cm; más allá la cruzan y vuelven a ver blanco. Cuando uno ve
+  // negro, el rumbo objetivo se desvía lat_grados hacia el otro lado y se mantiene t_lat ms después de la última
+  // vez que lo vio, aunque el sensor ya esté en blanco; en la última celda antes de una pared no se usa (llegaría
+  // en diagonal). 0 = como antes (kp mientras pisa la línea).
+  int lat_grados = 6;
+  int t_lat      = 300;
   int umbral    = 100;  // escala 0-1000: > umbral = negro (blanco ~35-76, cinta aislante ~750-960)
   int t_alinear = 0;    // ms que sigue avanzando después de que el frontal ve la línea de enfrente
   int t_freno   = 80;   // ms de freno al final de cada movimiento
@@ -69,6 +77,7 @@ const DefParametro DEF_PARAMETROS[] = {
   {"giro_lento", &Parametros::giro_lento},
   {"kp_giro", &Parametros::kp_giro},           {"ki_giro", &Parametros::ki_giro},
   {"t_pulso", &Parametros::t_pulso},
+  {"lat_grados", &Parametros::lat_grados}, {"t_lat", &Parametros::t_lat},
   {"kr", &Parametros::kr},               {"imu_signo", &Parametros::imu_signo},
   {"bat_k", &Parametros::bat_k},           {"v_ref", &Parametros::v_ref},
   {"v_caida", &Parametros::v_caida},       {"v_motor", &Parametros::v_motor},
