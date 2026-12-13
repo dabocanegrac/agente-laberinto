@@ -26,7 +26,8 @@ struct Parametros {
   int t_freno   = 80;   // ms de freno al final de cada movimiento
   int pausa     = 200;  // ms quieto entre movimientos (y antes de medir el giro para los pulsos)
   int pwm_freno = 0;    // contramarcha durante t_freno; 0 = freno en corto (firme con el DRV8833, débil con el L298N)
-  int pwm_aprox = 150;  // PWM en la última celda antes de una pared (115 queda corto y se tuerce; 168 se pasa)
+  int pwm_aprox = 140;  // PWM en la última celda antes de una pared: el eje para a ~11 cm de la cinta, así al girar
+                        // el lateral queda adentro de esa línea (115 queda corto y se tuerce; 150 → 10 cm; 168 → 8 cm)
   int pwm_min   = 112;  // PWM mínimo de una rueda al avanzar: debajo, los N20 se paran (zona muerta)
   int t_buscar  = 1200; // ms que sigue buscando la pared si no la vio en el tiempo del tramo
   int perdido   = 1;    // si no ve una pared que el mapa dice que está: 1 = parar con ERR, 0 = seguir la ruta
@@ -43,7 +44,7 @@ struct Parametros {
   int giro_lento   = 70;
   int kp_giro      = 6;   // PWM por cada 10 °/s de error de velocidad
   int ki_giro      = 10;  // PWM por segundo por cada °/s de error
-  int giro_tol  = 2;    // si al terminar el giro el error es mayor, corrige con pulsos cortos (con 1 oscilan)
+  int giro_tol  = 3;    // si al terminar el giro el error es mayor, corrige con pulsos cortos (con 1-2 oscilan)
   int t_pulso   = 40;   // ms de cada pulso de corrección (a pwm_giro)
   int kr        = 8;    // PWM por grado de desvío del rumbo al avanzar (0 = no corregir con el giroscopio)
   int imu_signo = 1;    // 1 = chip hacia arriba; -1 si quedó boca abajo (el rumbo crece al revés)
