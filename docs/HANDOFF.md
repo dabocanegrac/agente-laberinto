@@ -1,3 +1,56 @@
+# Retomar el carro · 13 de diciembre de 2026
+
+Rama `hardware/drv8833`. Objetivo para el lunes 14: recuperar primero la navegación con el DRV, luego integrar la cámara para detectar las líneas negras del laberinto. El historial de octubre al final describe el montaje anterior.
+
+**Siguiente paso: calibrar en el piso** (la compensación por batería quedó prendida con `v_ref=735`, así que no hace falta cargar antes; giros `PASO R`/`PASO L` ×4, luego `PASO F 2` para `t_celda` y `SENS` sobre el papel). Los PWM guardados (`pwm=168`, `pwm_giro=154`, `pwm_freno=98`, `pwm_aprox=115`, `pwm_min=112`) son de la época del L298N y hay que revisarlos con el DRV.
+
+**Verificado el 13/12 (tarde), con el S3 subido por OTA (`DRIVER_DRV8833 1`):**
+
+- Batería: `BAT CAL 7.37` (multímetro en el jack) → `bat_k=3435`; `v_caida=30`. Guardado con `SAVE`. El pack estaba en 7,37 V (media carga).
+- Sensores: blanco 37–76, cinta 751–962 (umbral 100). En una lectura posterior el derecho dio 107–112 sobre la superficie donde estaba el carro: revisar su altura sobre el papel y, si hace falta, subir `umbral` a ~200.
+- Giroscopio: whoami 0x68, giro a mano a la izquierda = rumbo negativo (correcto, `imu_signo=1`), deriva 0,1° en 15 s.
+- Motores con ruedas en el aire: `PASO F 3` hace girar las dos ruedas hacia adelante y parejas. El pack cae de 7,36 a ~6,93 V al arrancar y se recupera; sin reinicios.
+- En el piso, los motores estaban cruzados: la salida A del DRV mueve la llanta izquierda y la B la derecha, y adelante es AIN2/BIN2 en alto. Se corrigió en `pines_esp32s3.h`, sin recablear (con los lados cruzados la corrección de rumbo empujaba al revés: −23° en 2 celdas). Nuevo comando de prueba `MOTOR DER|IZQ <pwm> [ms]`.
+- Freno: con el DRV se usa el freno en corto de los MOSFET (`pwm_freno=0`, `t_freno=80`) en vez de la contramarcha. En 8 giros el error quedó entre −0,3° y +2,4° con 2 pulsos, contra −3,7° a +1,9° con 10 pulsos usando contramarcha.
+- Giros: `giro_antic_r=3` (error medio 0,0°, de −1,5° a +1,7°), `giro_antic_l=2` (con 3 le faltaba 1,6° en promedio; con 2 se pasa 0,8°). Ningún giro necesitó pulsos con estos valores. Cada giro tarda ~0,9 s y el pack cae a ~6,6 V.
+- Avance calibrado (celda 22 cm, pack 7,3 V, compensación `v_ref=735`, freno en seco): `t_celda=373` → 44 cm en `PASO F 2`, rumbo final −1,2° sin pulsos. Todo guardado con `SAVE`.
+- Pared (`PASO F 1` + `PASO A` desde la salida): con `pwm_aprox=115` quedaba a 13 cm y torcido 3,5° (115 es casi el mínimo con el DRV); con 168, a 8 cm; con **150, a 10 cm** y derecho (0,3°). `t_alinear=0`. Con el freno en seco ya no hace falta la aproximación lenta del L298N. Guardado.
+- **Ruta B (`prueba_4x4_u.txt`) completa con el DRV: META en 15,0 s, paredes 9/9, 0 pulsos** (con el L298N fue 15,6 s). Al terminar los avances el rumbo queda a 2–6° del objetivo, y el giro siguiente lo corrige. Ojo: el carro tenía guardado otro mapa; antes de un GO, mandar el mapa con `pc.enviar` (compara la ruta con Python).
+- En esa corrida se montó sobre la pared izquierda al entrar a la meta. Daniel lo atribuye a los giros, así que se cambió a **giros lentos y precisos**: `giro_vel=70`, `giro_vel_min=30`, `giro_lento=70`, `t_giro=900` (el límite de 3 × `t_giro` cortaba los giros lentos), `giro_tol=2` (con 1 los pulsos oscilan), `pausa=200`, `giro_antic_r=2`, `giro_antic_l=1`. En 4R+4L: errores de −0,7° a +0,4°, sin pulsos. Cada giro tarda ~1,5 s (antes ~0,9 s). Guardado. Falta comprobar en un GO si se sigue corriendo de lugar (el giroscopio mide el ángulo, no el desplazamiento).
+- **Corrección lateral con memoria** (`lat_grados=6`, `t_lat=300`): los laterales están a 8 cm del centro y 11 cm adelante del eje, así que solo ven la línea con el carro corrido 2–4 cm; más allá la cruzan y vuelven a ver blanco. Ahora el desvío se mantiene un rato aunque el sensor ya esté en blanco. En la última celda antes de una pared no se usa (llegaba en diagonal y se salía en (1,1) → (1,0)). `SET lat_grados 0` vuelve a lo de antes. El frontal está 17 cm adelante del eje.
+- Al girar, el lateral barre un círculo de ~13,6 cm y cruza la línea (el firmware no lo mira durante el giro). Con el eje parado a 10 cm de la pared, al girar el lateral quedaba por fuera de esa línea. Con **`pwm_aprox=140`** para a ~11 cm y queda adentro. `giro_tol=3` evita las cadenas de 5–8 pulsos.
+- Corridas con todo esto: ruta A en 16,9 s 7/7 sin pulsos; vuelta (2,2,O) → (0,0) en 5,6 s. El avance da 21 cm en 1 celda y 44 en 2 (no se tocó `t_celda`). En 4 giros seguidos el carro se corre solo ~1 cm (los giros no lo desplazan).
+- Ruta B con esta versión: META en 20,9 s, 9/9, sin pulsos. En la fila de abajo se empezó a salir y la corrección lateral lo devolvió (se vio desde afuera). Pack en 7,16 V en reposo, mínimo 6,46 V: cargar antes de la demo.
+- Siguiente (después de la demo o si sobra tiempo): ruta A y B varias veces seguidas, varias corridas seguidas para ver la repetibilidad; después, integrar la cámara. `t_pulso=40` puede ser corto con el DRV (en un giro 8 pulsos no movieron el carro): subir a ~60 si vuelve a pasar.
+- En el Mac, iTerm ya tiene el permiso de Red local; el carro se conecta solo al hotspot del celular (`Dabx`) si está prendido antes que el carro (quedó en 10.131.138.33); `networksetup -setairportnetwork en0 agente-laberinto laberinto2026` pasa el Mac a la red del carro.
+
+## Lo que quedó montado
+
+- Dos 18650 en serie, BMS 2S, fusible y general. Desde la salida del general se alimentan el jack del shield, el divisor, el regulador de cámara y la entrada del interruptor de motores. Solo este último corta VM. El positivo del regulador se soldó a la entrada de ese interruptor.
+- Retorno común en P− del BMS para jack, DRV y regulador. El divisor toma GND del shield. Sin conectar el jack faltaba esa referencia. Hubo una lectura inicial de 3,32 V en el BMS con 7,5 V en el portapilas. Se recuperó sin diagnóstico confirmado. Si reaparece, comparar B+/B−, las dos celdas y P+/P− antes de encender.
+- [Adaptador DRV](adaptador-drv.png) soldado en baquelita de 30 × 70 mm, zócalos B9–I9 y B15–I15, tira macho B7–I7, tres borneras y condensador en VM. Puentes de señal comprobados sin cortos. Un 104 entre los ojales de cada N20. Un motor midió 16 Ω en reposo. Aislar la cara de soldaduras y fijar sin flexionar.
+- Divisor soldado con 24 kΩ arriba (23,4 medidos) y 10 kΩ abajo (9,8 medidos), 104 en paralelo con la inferior. Factor calculado 3,388. Confirmar señal a GPIO 1.
+- Regulador de cámara fijo de 5 V / 3 A según especificación indicada, entrada soldada con 470 µF / 50 V. Salida pendiente de cablear al montar el zócalo. Mantener separados los positivos de 5 V del shield y la cámara.
+
+## Pruebas iniciales sin carga
+
+| Punto | Multímetro | Falta verificar |
+|---|---:|---|
+| Alimentación del DRV con interruptor activo | 7,42 V | Polaridad en VM y tensión al arrancar |
+| Señal del divisor a GND del shield | 2,16 V | Comparar simultáneamente con el jack y calibrar |
+| Salida del regulador fijo | 5,05 V | Medir en la CAM transmitiendo y con motores activos |
+
+## Orden de trabajo
+
+1. TCRT5000 a 3,3 V y GND, AO izquierdo/central/derecho a GPIO 4/5/6, DO libre. GY-521 a 3,3 V y GND, SDA 9 y SCL 10. Confirmar lecturas de blanco/cinta y giro antes de navegar.
+2. Revisar tira del DRV de B7 a I7 en orden: GND, libre, BIN2→18, BIN1→17, STBY→3V3, AIN1→15, AIN2→16, libre. Verificar continuidad con el módulo retirado y sin alimentación. Motor derecho AO1/AO2, izquierdo BO1/BO2. Ver [pines](../arduino/agente/src/config/pines_esp32s3.h).
+3. Con el pack desconectado, cargar el firmware de [agente](../arduino/agente) según el README. El código selecciona DRV8833. Revisar ajustes persistidos, en particular `v_motor=600` y `v_caida=30`. Retirar USB para probar con batería. Con motores apagados ejecutar `SET bat_k 3400`, `BAT`, `BAT CAL <voltios del jack>`, `BAT`, `SAVE`. Usar el voltaje medido en ese momento con punto decimal.
+4. Ruedas elevadas, probar cada motor brevemente a baja potencia y confirmar sentidos. Recalibrar avance y giros en piso. Conservar una versión funcional antes de integrar visión.
+5. [Montaje y pivote](montaje-v2.md). Zócalo de dos tiras de 8, 10 µF y 104 en paralelo junto a 5V/GND. Probar montaje trasero centrado, altura 15–18 cm e inclinación inicial 25–35° hacia abajo. Ajustar según imagen real de la siguiente celda. Sujetar el respaldo del sensor sin plegar el flex. Empezar sin flash.
+6. [Firmware CAM](../arduino/camara/camara.ino). TX14 → RX11 del S3, RX13 ← TX12 del S3, masa común. Probar [visor](http://192.168.4.50/) y ajustar regiones con cinta de 2 cm. Falta implementar en el S3 la consulta UART `PAREDES?` a 115200 y validar izquierda, derecha y fondo antes de usar la respuesta para navegar. Confirmar tamaño de celda del mapa real.
+
+---
+
 # Handoff: el carro recorre el laberinto impreso (26/10/2026)
 
 Esto es para seguir en otra máquina (con o sin Claude Code) sin perder el contexto.

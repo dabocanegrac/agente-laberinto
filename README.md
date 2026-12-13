@@ -1,5 +1,7 @@
 # agente-laberinto
 
+**[Retomar el montaje del 13 de diciembre](docs/HANDOFF.md)** · [Cableado V2](docs/montaje-v2.md)
+
 Agente que resuelve un laberinto impreso. Conoce el mapa de antemano: **el carro recibe el mapa, calcula la ruta a bordo con BFS** y la ejecuta en un carro 2WD con ESP32-S3, usando sensores IR para detectar las paredes y corregir la deriva.
 
 Ciclo del agente: **percibir → planear → actuar**, todo dentro del carro.
@@ -142,34 +144,42 @@ En el Mac con Apple Silicon, el `ctags` del core es x86: instalar Rosetta (`soft
 | Chasis | 18 x 10 cm; 15 cm de ancho con ruedas; 20 cm de largo con el sensor frontal |
 | Motores | 2x motorreductor N20-10, 6V, 500 RPM, sin encoders (rápido y de poco torque) |
 | Llantas | 43 mm de diámetro, 19 mm de ancho, eje D de 3 mm (≈1.1 m/s a 500 RPM) |
-| Driver | L298N |
+| Driver | DRV8833 (módulo rojo con el orden de pines del TB6612). Para volver al L298N: `DRIVER_DRV8833 0` en `pines_esp32s3.h` |
 | Sensores | 3x TCRT5000, salida analógica (AO). 16 cm entre las puntas de los laterales; el frontal a 16 cm del eje de las ruedas |
-| Giroscopio | MPU6050 (módulo GY-521) por I2C, plano con el chip hacia arriba, pegado con cinta doble faz de espuma |
-| Energía motores | 4xAA en serie (6V) al borne 12V del L298N |
-| Energía placa | Batería de 9V al jack DC del shield. **Nunca USB y batería al tiempo** |
+| Giroscopio | MPU6050 (módulo GY-521) por I2C, plano con el chip hacia arriba, fijado rígidamente al chasis |
+| Energía | Pack 2S de 18650 (dos portapilas de 1×18650 en serie) con BMS 2S (HW-391) → fusible 5×20 lento → interruptor general → shield (jack DC), divisor de batería, buck fijo a 5 V (cámara) e interruptor de motores → DRV8833. **Nunca USB y batería al tiempo** |
+| Cámara | ESP32-CAM (OV2640) por UART, alimentada por el buck. [Firmware de la cámara](arduino/camara/camara.ino). Integración UART pendiente en el S3 |
 
 ## Cableado
+
+[Guía de montaje y compras](docs/montaje-v2.md) · [Esquema ampliable](docs/circuito-v2.svg) · [Pivote](docs/pivote-escuadras.svg)
+
+![Circuito V2](docs/circuito-v2.png)
+
+**Al cambiar el divisor**, ejecuta `SET bat_k 3400`, verifica con `BAT`, calibra con `BAT CAL <voltios>` y guarda con `SAVE`. Un valor guardado prevalece sobre el predeterminado.
 
 Los pines están en `arduino/agente/src/config/pines_esp32s3.h`.
 
 | Función | GPIO |
 |---|---|
-| ENA (PWM motor A = llanta derecha) | 7 |
-| IN1 / IN2 | 15 / 16 |
-| ENB (PWM motor B = llanta izquierda) | 8 |
-| IN3 / IN4 | 17 / 18 |
+| DRV8833 AIN1 / AIN2 (motor A = llanta derecha, AO1/AO2) | 15 / 16 |
+| DRV8833 BIN1 / BIN2 (motor B = llanta izquierda, BO1/BO2) | 17 / 18 |
+| DRV8833 STBY | 3.3V del shield |
+| Voltaje del pack (divisor 24 kΩ / 10 kΩ, 100 nF en el pin) | 1 |
+| ESP32-CAM: IO14 (TX) → RX / IO13 (RX) ← TX | 11 / 12 |
 | Sensor izquierdo / centro / derecho (AO) | 4 / 5 / 6 |
 | Alimentación de los sensores | 3.3V (filas G/V/S del shield) |
 | Giroscopio SDA / SCL (VCC a 3.3V; AD0, XDA, XCL e INT sin conectar) | 9 / 10 |
 | LED RGB (WS2812) | 48 |
 
-- Jumpers ENA, ENB y 5V del L298N quitados.
-- El borne 5V del L298N se alimenta desde el 5V del shield. **Si ese cable se suelta, los motores no responden** (el L298N se queda sin lógica): con 4xAA su regulador interno no alcanza a dar 5V.
+- DRV8833: VM al interruptor de motores, GND al común, STBY a 3.3V (sin él queda dormido). El PWM va en las entradas (no tiene enable): GPIO 7 y 8 quedan libres. El firmware limita el PWM a `v_motor` (6 V en promedio para los N20) porque el DRV8833 casi no se come voltaje.
+- Condensadores: 1000 µF/25 V en VM–GND pegado al DRV8833, un 104 de poliéster entre las patas de cada motor, 10 µF y 100 nF en paralelo en 5V–GND de la ESP32-CAM y 100 nF en el pin del divisor.
+- El buck fijo entra del interruptor general y sale a 5 V al pin 5V de la ESP32-CAM (nunca al 3V3). Medir 5.0 V antes de conectar la cámara.
 - El LED RGB de esta placa clon no prende hasta cerrar con estaño el puente de soldadura marcado `RGB`. El LED rojo fijo es el de power y el verde que titila es el TX del CH343 (si titila sin parar, el ESP32 está en un bucle de brownout).
-- Tierra común entre L298N, placa y sensores.
+- Tierra común entre el pack (⊖ del BMS), driver, buck, placa y sensores.
 - Adelante = IN1=H/IN2=L (derecha) e IN3=H/IN4=L (izquierda), sin invertir motores.
 - No usar GPIO 35-37 (PSRAM), 0/3/45/46 (arranque), 19/20 (USB nativo) ni 43/44 (UART).
-- Motor A en OUT1-OUT2, motor B en OUT3-OUT4.
+- Motor A en AO1-AO2, motor B en BO1-BO2 (con el L298N: OUT1-OUT2 y OUT3-OUT4).
 
 ## Calibración en el sitio
 

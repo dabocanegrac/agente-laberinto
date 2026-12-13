@@ -8,6 +8,8 @@
 //   RUTA              imprime la última ruta
 //   COSTO_GIRO <v>    costo de L/R relativo a F (por defecto 0.5) y vuelve a planear
 //   GO                recorre la ruta. El carro arranca con el eje en el centro de la celda de inicio
+//   VOLVER            después de llegar a la meta, planea (BFS) y recorre el camino a la salida y queda
+//                     mirando como arrancó, listo para otro GO
 //   PASO F [n]        avanza n celdas (por tiempo); PASO L / PASO R gira 90°;
 //   PASO A            avanza hasta ver una línea con el frontal y se alinea (para calibrar t_alinear)
 //   SET <p> <v>       cambia un parámetro (ver src/config/parametros.h); GET los muestra; SAVE los guarda
@@ -17,14 +19,16 @@
 //   RED               estado del hotspot e IP; RED CONECTAR (re)conecta; RED BORRAR lo olvida
 //   INFO              estado
 //   STOP              para los motores (también corta un GO)
+//   MOTOR DER|IZQ <pwm> [ms]   mueve UNA rueda (pwm -255..255, + = adelante) por ms (300 por defecto, máx 3000)
 // Respuestas: "OK ...", "ERR ...", "RUTA F F L ..."; el log empieza con '#'.
 // Lo más fácil es mandarlo desde el PC: python -m pc.enviar <mapa.txt>, y la consola: python -m pc.consola
 //
 // Cómo recorre la ruta: junta las F seguidas y avanza n * t_celda, corrigiendo con los sensores laterales
 // (si uno pisa una línea, le quita kp a la rueda del otro lado). Si el mapa dice que al final hay pared,
 // avanza hasta que el frontal ve esa línea y sigue t_alinear ms: eso borra el error acumulado.
-// Con giroscopio (MPU6050): los giros cortan a 90° - giro_antic_r / giro_antic_l del rumbo objetivo (múltiplos de 90° desde
-// el inicio del GO, así el error no se acumula) y al avanzar se corrige el rumbo con kr. Sin giroscopio, los
+// Con giroscopio (MPU6050): los giros van a velocidad controlada (giro_vel, que baja a giro_vel_min al final) y
+// cortan a 90° - giro_antic_r / giro_antic_l del rumbo objetivo (múltiplos de 90° desde el inicio del GO, así el
+// error no se acumula) y al avanzar se corrige el rumbo con kr. Sin giroscopio, los
 // giros son por tiempo (t_giro). Durante los giros se ignoran los sensores de línea.
 //
 // OTA: espota / Arduino IDE, hostname "agente-laberinto".
@@ -61,6 +65,8 @@ char redClave[65] = "";
 planner::LectorMapa lector;
 planner::Mapa mapa;
 planner::Ruta ruta;
+planner::Ruta rutaVuelta;   // de la meta a la salida (VOLVER)
+bool enMeta = false;        // el último GO llegó a la meta: el carro sabe dónde está
 bool hayMapa = false;
 bool hayRuta = false;
 float costoGiro = 0.5f;
@@ -108,6 +114,70 @@ void logf(const char* fmt, ...) {
 
 // ---------- motores ----------
 
+// Voltaje del pack filtrado (~1 s): la compensación sigue la carga, no las caídas de cada arranque (si siguiera
+// esas, subir el PWM haría caer más el pack). Lo actualiza atenderBateria().
+float vBat = 0;
+
+float factorBat() {
+  float caida = par.v_caida / 100.0f;
+  if (par.v_ref <= 0 || vBat < 5.0f || vBat <= caida) return 1.0f;   // divisor suelto: sin compensar
+  return (par.v_ref / 100.0f - caida) / (vBat - caida);
+}
+
+// PWM máximo para que el motor no reciba en promedio más de v_motor (N20 de 6 V). Con el DRV8833 le llega casi
+// todo el pack; sin lectura de batería supone el pack lleno (8.4 V), que es el caso más exigente.
+int pwmMax() {
+  if (par.v_motor <= 0) return 255;
+  float disponible = (vBat >= 5.0f ? vBat : 8.4f) - par.v_caida / 100.0f;
+  if (disponible <= 0) return 255;
+  return constrain((int)(255.0f * par.v_motor / 100.0f / disponible), 0, 255);
+}
+
+int ajustarPwm(int pwm) { return constrain((int)lroundf(abs(pwm) * factorBat()), 0, pwmMax()); }
+
+#if DRIVER_DRV8833
+// DRV8833 en "slow decay": una entrada fija en alto y PWM invertido en la otra. Así la velocidad queda
+// proporcional al PWM y en la parte apagada de cada ciclo el motor frena en vez de rodar libre.
+// Siempre analogWrite en estos pines: en el ESP32, después de un analogWrite el digitalWrite puede no tomar.
+void salida(uint8_t inAd, uint8_t inAt, int pwm) {
+  int d = ajustarPwm(pwm);
+  if (pwm > 0) {
+    analogWrite(inAd, 255);
+    analogWrite(inAt, 255 - d);
+  } else if (pwm < 0) {
+    analogWrite(inAd, 255 - d);
+    analogWrite(inAt, 255);
+  } else {
+    analogWrite(inAd, 0);   // las dos en bajo: rueda libre
+    analogWrite(inAt, 0);
+  }
+}
+
+void motorDer(int pwm) { salida(PIN_DER_AD, PIN_DER_AT, pwm); }
+void motorIzq(int pwm) { salida(PIN_IZQ_AD, PIN_IZQ_AT, pwm); }
+
+void parar() {
+  motorDer(0);
+  motorIzq(0);
+}
+
+// Las dos entradas en alto: freno en corto. Con el DRV8833 (MOSFET) sí frena firme, no como el L298N.
+void frenoCorto() {
+  analogWrite(PIN_DER_AD, 255);
+  analogWrite(PIN_DER_AT, 255);
+  analogWrite(PIN_IZQ_AD, 255);
+  analogWrite(PIN_IZQ_AT, 255);
+}
+#else
+void motor(uint8_t en, uint8_t inAd, uint8_t inAt, int pwm) {
+  digitalWrite(inAd, pwm > 0);
+  digitalWrite(inAt, pwm < 0);
+  analogWrite(en, ajustarPwm(pwm));
+}
+
+void motorDer(int pwm) { motor(PIN_DER_EN, PIN_DER_AD, PIN_DER_AT, pwm); }
+void motorIzq(int pwm) { motor(PIN_IZQ_EN, PIN_IZQ_AD, PIN_IZQ_AT, pwm); }
+
 void parar() {
   analogWrite(PIN_DER_EN, 0);
   analogWrite(PIN_IZQ_EN, 0);
@@ -117,11 +187,16 @@ void parar() {
   digitalWrite(PIN_IZQ_AT, LOW);
 }
 
-void motor(uint8_t en, uint8_t inAd, uint8_t inAt, int pwm) {
-  digitalWrite(inAd, pwm > 0);
-  digitalWrite(inAt, pwm < 0);
-  analogWrite(en, constrain(abs(pwm), 0, 255));
+// Freno activo del L298N: las dos entradas en HIGH cortocircuitan el motor (débil con transistores bipolares).
+void frenoCorto() {
+  digitalWrite(PIN_DER_AD, HIGH);
+  digitalWrite(PIN_DER_AT, HIGH);
+  digitalWrite(PIN_IZQ_AD, HIGH);
+  digitalWrite(PIN_IZQ_AT, HIGH);
+  analogWrite(PIN_DER_EN, 255);
+  analogWrite(PIN_IZQ_EN, 255);
 }
+#endif
 
 int ultDer = 0, ultIzq = 0;   // último PWM pedido, para saber hacia dónde frenar
 
@@ -129,26 +204,21 @@ int ultDer = 0, ultIzq = 0;   // último PWM pedido, para saber hacia dónde fre
 void ruedas(int der, int izq) {
   ultDer = der;
   ultIzq = izq;
-  motor(PIN_DER_EN, PIN_DER_AD, PIN_DER_AT, der);
-  motor(PIN_IZQ_EN, PIN_IZQ_AD, PIN_IZQ_AT, izq);
+  motorDer(der);
+  motorIzq(izq);
 }
 
 int signo(int v) { return (v > 0) - (v < 0); }
 
 // Con pwm_freno > 0: contramarcha (cada rueda al revés de como iba), que para casi en seco.
-// Si no, freno activo del L298N: las dos entradas en HIGH cortocircuitan el motor.
+// Con pwm_freno = 0: freno en corto (firme con el DRV8833; débil con el L298N).
 void frenar() {
   if (par.pwm_freno > 0) {
-    motor(PIN_DER_EN, PIN_DER_AD, PIN_DER_AT, -signo(ultDer) * par.pwm_freno);
-    motor(PIN_IZQ_EN, PIN_IZQ_AD, PIN_IZQ_AT, -signo(ultIzq) * par.pwm_freno);
+    motorDer(-signo(ultDer) * par.pwm_freno);
+    motorIzq(-signo(ultIzq) * par.pwm_freno);
     return;
   }
-  digitalWrite(PIN_DER_AD, HIGH);
-  digitalWrite(PIN_DER_AT, HIGH);
-  digitalWrite(PIN_IZQ_AD, HIGH);
-  digitalWrite(PIN_IZQ_AT, HIGH);
-  analogWrite(PIN_DER_EN, 255);
-  analogWrite(PIN_IZQ_EN, 255);
+  frenoCorto();
 }
 
 // ---------- sensores ----------
@@ -164,6 +234,9 @@ bool negro(int v) { return v > par.umbral; }
 
 // ---------- ejecutor: máquina de estados sin delay (STOP y OTA siguen funcionando) ----------
 
+unsigned long motorHasta = 0;   // MOTOR de prueba en curso (millis de fin), 0 = ninguno
+float rumboMotor = 0;
+
 enum Fase { QUIETO, AVANZAR, BUSCAR_LINEA, ALINEAR, GIRAR, PULSO, PAUSA };
 const char* NOMBRE_FASE[] = {"QUIETO", "AVANZAR", "BUSCAR_LINEA", "ALINEAR", "GIRAR", "PULSO", "PAUSA"};
 const int MAX_PULSOS = 8;
@@ -173,6 +246,8 @@ struct Ejecutor {
   unsigned long t0 = 0;        // inicio de la fase
   unsigned long dur = 0;       // duración de la fase (en BUSCAR_LINEA, tiempo máximo)
   bool enRuta = false;         // GO (sigue con la próxima acción) o PASO (para al terminar)
+  bool volviendo = false;      // la ruta en curso es la vuelta a la salida
+  const planner::Ruta* recorrido = &ruta;   // ruta en curso: la del GO o la de VOLVER
   int idx = 0;                 // próxima acción de la ruta
   planner::Estado pose;        // dónde cree el mapa que está el carro
   int celdas = 0;              // F del grupo actual
@@ -180,7 +255,15 @@ struct Ejecutor {
   int dirGiro = 0;             // +1 derecha, -1 izquierda (giro en curso)
   bool ajustarGiro = false;    // el último movimiento fue un giro: corregir con pulsos si quedó mal
   int pulsos = 0;              // pulsos de corrección del giro actual
+  int tPulso = 0;              // duración del próximo pulso: crece si el anterior no movió el carro
+  float rumboAntes = 0;        // rumbo al empezar el giro o el último pulso
+  bool forzado = false;        // el giro iba trabado y se subió a PWM 255
   float rumboObj = 0;          // rumbo que debería tener (giroscopio), en grados
+  int ladoLat = 0;             // corrección lateral en curso: -1 = está corrido a la izquierda, +1 a la derecha
+  unsigned long tLat = 0;      // última vez que un lateral vio la línea
+  int latIzq = 0, latDer = 0;  // veces que empezó una corrección lateral en el tramo (para el log)
+  int paredesEsperadas = 0;    // tramos del recorrido que terminan contra una pared
+  int paredesVistas = 0;       // de esos, en cuántos el frontal vio la línea
   unsigned long tGo = 0;
 
   unsigned long transcurrido() const { return millis() - t0; }
@@ -192,6 +275,37 @@ struct Ejecutor {
   bool moviendo() const { return fase != QUIETO; }
 } ej;
 
+// ---------- batería ----------
+// analogReadMilliVolts usa la calibración de fábrica del ADC; bat_k corrige la tolerancia de las resistencias
+// contra el multímetro (BAT CAL). Mientras se mueve se lee cada 5 ms y se guarda el mínimo: las caídas del
+// pack en los arranques y giros, que con las YNDZ son grandes.
+float leerPinBat(int muestras) {
+  uint32_t suma = 0;
+  for (int i = 0; i < muestras; i++) suma += analogReadMilliVolts(PIN_BAT);
+  return (float)suma / muestras;
+}
+
+float voltiosBat(float mvPin) { return mvPin * par.bat_k / 1e6f; }
+
+float batMin = 0;              // mínimo del movimiento en curso o del último
+unsigned long ultimaBat = 0;
+
+void atenderBateria() {
+  static bool moviendoAntes = false;
+  bool moviendo = ej.moviendo();
+  if (moviendo && !moviendoAntes) batMin = 99;
+  if (!moviendo && moviendoAntes) logf("# bateria: min=%.2f V durante el movimiento, ahora %.2f V", batMin,
+                                        voltiosBat(leerPinBat(32)));
+  moviendoAntes = moviendo;
+  unsigned long dt = millis() - ultimaBat;
+  if (dt >= (moviendo ? 5 : 100)) {
+    ultimaBat = millis();
+    float v = voltiosBat(leerPinBat(4));
+    if (moviendo) batMin = min(batMin, v);
+    vBat += min(dt / 1000.0f, 1.0f) * (v - vBat);
+  }
+}
+
 void terminarMovimiento() {
   frenar();
   ej.entrar(PAUSA, par.pausa);
@@ -202,16 +316,43 @@ void empezarAvance(int n, bool alinear) {
   ej.alinear = alinear;
   ej.ajustarGiro = false;
   ej.pulsos = 0;
+  ej.ladoLat = 0;
+  ej.latIzq = ej.latDer = 0;
   if (!ej.enRuta) ej.rumboObj = imu::rumbo();   // PASO: mantener el rumbo con el que arranca
   ej.entrar(AVANZAR, (unsigned long)n * par.t_celda);
   led(20, 20, 20);
 }
 
 // d = +1 derecha (horario), -1 izquierda.
+// Control de velocidad del giro (con giroscopio): integral del PI, último PWM y cuándo se actualizó.
+float giroI = 0;
+int giroPwm = 0;
+unsigned long giroTCtrl = 0;
+
+void controlarVelocidadGiro() {
+  unsigned long ahora = millis();
+  if (ahora - giroTCtrl < 10) return;
+  float dt = (ahora - giroTCtrl) * 1e-3f;
+  giroTCtrl = ahora;
+  float falta = (ej.rumboObj - imu::rumbo()) * ej.dirGiro;
+  float vObj = falta >= par.giro_lento
+                   ? par.giro_vel
+                   : par.giro_vel_min + (par.giro_vel - par.giro_vel_min) * max(falta, 0.0f) / par.giro_lento;
+  float err = vObj - imu::velocidad() * ej.dirGiro;
+  giroI = constrain(giroI + par.ki_giro * err * dt, 0.0f, 255.0f);
+  giroPwm = constrain((int)(giroI + par.kp_giro * err / 10), -255, 255);   // negativo: frena en reversa
+  ruedas(-ej.dirGiro * giroPwm, ej.dirGiro * giroPwm);
+}
+
 void empezarGiro(int d) {
+  giroI = giroPwm = par.pwm_giro;
+  giroTCtrl = millis();
   ej.dirGiro = d;
   ej.ajustarGiro = true;
   ej.pulsos = 0;
+  ej.tPulso = par.t_pulso;
+  ej.forzado = false;
+  ej.rumboAntes = imu::rumbo();
   // En el GO el objetivo es absoluto (múltiplos de 90° desde el inicio); en un PASO, 90° desde donde está.
   ej.rumboObj = (ej.enRuta ? ej.rumboObj : imu::rumbo()) + d * 90;
   ruedas(-d * par.pwm_giro, d * par.pwm_giro);
@@ -233,16 +374,20 @@ void siguienteAccion() {
     detener("OK fin paso");
     return;
   }
-  if (ej.idx >= ruta.n) {
+  const planner::Ruta& r = *ej.recorrido;
+  if (ej.idx >= r.n) {
+    bool volvio = ej.volviendo;
     detener(nullptr);
-    logf("OK META en %.1f s", (millis() - ej.tGo) / 1000.0f);
+    enMeta = !volvio;
+    logf(volvio ? "OK SALIDA en %.1f s (paredes %d/%d)" : "OK META en %.1f s (paredes %d/%d)",
+         (millis() - ej.tGo) / 1000.0f, ej.paredesVistas, ej.paredesEsperadas);
     return;
   }
   static const int8_t DF[] = {-1, 0, 1, 0}, DC[] = {0, 1, 0, -1};
-  char a = ruta.movimientos[ej.idx];
+  char a = r.movimientos[ej.idx];
   if (a == 'F') {
     int n = 0;
-    while (ej.idx < ruta.n && ruta.movimientos[ej.idx] == 'F') {
+    while (ej.idx < r.n && r.movimientos[ej.idx] == 'F') {
       ej.idx++;
       n++;
     }
@@ -251,6 +396,7 @@ void siguienteAccion() {
     bool pared = mapa.hay_pared(ej.pose.fila, ej.pose.col, ej.pose.ori);
     logf("# F x%d -> (%d,%d,%c)%s", n, ej.pose.fila, ej.pose.col, planner::LETRA_ORI[ej.pose.ori],
          pared ? " alinear con la pared" : "");
+    if (pared) ej.paredesEsperadas++;
     empezarAvance(n, pared);
   } else {
     ej.idx++;
@@ -272,14 +418,39 @@ void avanzarCorrigiendo() {
   Lectura l = leerSensores();
   int base = aproximando() ? par.pwm_aprox : par.pwm;
   int der = base + par.comp, izq = base - par.comp;
+  // Llegando a una pared, sin memoria: si no, llega en diagonal y corrido de lado (pasó en la ruta A, 13/12).
+  bool conMemoria = imu::ok() && par.kr > 0 && par.lat_grados > 0 && !aproximando();
+  if (!conMemoria) ej.ladoLat = 0;
+  int lado = negro(l.izq) && !negro(l.der) ? -1 : (negro(l.der) && !negro(l.izq) ? 1 : 0);
+  if (conMemoria) {
+    unsigned long ahora = millis();
+    if (lado != 0) {
+      if (lado != ej.ladoLat) (lado < 0 ? ej.latIzq : ej.latDer)++;
+      ej.ladoLat = lado;
+      ej.tLat = ahora;
+    } else if (ej.ladoLat != 0 && ahora - ej.tLat > (unsigned long)par.t_lat) {
+      ej.ladoLat = 0;
+    }
+  }
   if (imu::ok() && par.kr > 0) {
+    // Corrido a la izquierda (ladoLat = -1): apuntar lat_grados a la derecha (rumbo +), y al revés.
+    float obj = ej.rumboObj - (conMemoria ? ej.ladoLat * par.lat_grados : 0);
     // desvio > 0: se torció a la derecha, así que la rueda derecha va más rápido para volver.
-    int c = constrain((int)(par.kr * (imu::rumbo() - ej.rumboObj)), -60, 60);
+    int c = constrain((int)(par.kr * (imu::rumbo() - obj)), -60, 60);
     der += c;
     izq -= c;
   }
-  if (negro(l.izq) && !negro(l.der)) der -= par.kp;        // se fue a la izquierda: girar a la derecha
-  else if (negro(l.der) && !negro(l.izq)) izq -= par.kp;   // se fue a la derecha: girar a la izquierda
+  if (!conMemoria) {
+    if (lado < 0) der -= par.kp;        // se fue a la izquierda: girar a la derecha
+    else if (lado > 0) izq -= par.kp;   // se fue a la derecha: girar a la izquierda
+  }
+  // Con pwm_aprox y las dos correcciones, una rueda puede quedar bajo la zona muerta de los N20 y pararse
+  // (el carro se arrastra y no llega a la pared): subir las dos lo mismo, sin cambiar la diferencia.
+  int falta = par.pwm_min - min(der, izq);
+  if (falta > 0) {
+    der += falta;
+    izq += falta;
+  }
   ruedas(der, izq);
 }
 
@@ -298,9 +469,10 @@ void atenderEjecutor() {
         // A partir de la última celda, el frontal puede ver la línea de enfrente.
         if (ej.transcurrido() >= (unsigned long)max(0, ej.celdas - 1) * par.t_celda &&
             negro(leerSensores().cen)) {
+          ej.paredesVistas++;
           ej.entrar(ALINEAR, par.t_alinear);
         } else if (ej.transcurrido() >= ej.dur) {
-          ej.entrar(BUSCAR_LINEA, par.t_celda);   // se quedó corto: buscarla hasta una celda más
+          ej.entrar(BUSCAR_LINEA, par.t_buscar);   // se quedó corto (va a pwm_aprox): un poco más
         }
       } else if (ej.transcurrido() >= ej.dur) {
         terminarMovimiento();
@@ -310,8 +482,17 @@ void atenderEjecutor() {
       return;
     case BUSCAR_LINEA:
       if (negro(leerSensores().cen)) {
+        ej.paredesVistas++;
         ej.entrar(ALINEAR, par.t_alinear);
       } else if (ej.transcurrido() >= ej.dur) {
+        // El mapa dice que hay pared y no la vio: o la cinta falla o el carro no está donde cree.
+        if (ej.enRuta && par.perdido) {
+          char msg[96];
+          snprintf(msg, sizeof(msg), "ERR no vi la pared al llegar a (%d,%d,%c): el carro puede estar perdido",
+                   ej.pose.fila, ej.pose.col, planner::LETRA_ORI[ej.pose.ori]);
+          detener(msg);
+          return;
+        }
         logf("# no vio la línea de enfrente: sigue por tiempo");
         terminarMovimiento();
         return;
@@ -330,13 +511,26 @@ void atenderEjecutor() {
         if (ej.transcurrido() >= ej.dur) terminarMovimiento();
       } else if ((ej.rumboObj - imu::rumbo()) * ej.dirGiro <=
                  (ej.dirGiro > 0 ? par.giro_antic_r : par.giro_antic_l)) {
-        terminarMovimiento();
-      } else if ((ej.rumboObj - imu::rumbo()) * ej.dirGiro > 110) {
-        // falta cada vez más en vez de menos: el giroscopio cuenta al revés
+        float falta = (ej.rumboObj - imu::rumbo()) * ej.dirGiro;
+        unsigned long dur = ej.transcurrido();
+        terminarMovimiento();   // primero frenar: el log puede demorar
+        logf("# corte giro: falta=%.1f vel=%.0f pwm=%d dur=%lums", falta, imu::velocidad() * ej.dirGiro, giroPwm, dur);
+      } else if ((imu::rumbo() - ej.rumboAntes) * ej.dirGiro < -15) {
+        // gira, pero para el otro lado: el giroscopio cuenta al revés
         detener("ERR el rumbo va al revés del giro: SET imu_signo -1 (o 1) y SAVE");
       } else if (ej.transcurrido() >= 3 * ej.dur) {
-        logf("# el giroscopio no llegó a los 90° en 3 x t_giro: para");
-        terminarMovimiento();
+        if ((imu::rumbo() - ej.rumboAntes) * ej.dirGiro < 20) {
+          detener("ERR no logra girar (¿algo lo traba?)");   // ni a PWM 255: no tiene sentido seguir
+        } else {
+          logf("# el giro no llegó a los 90° en 3 x t_giro: lo terminan los pulsos");
+          terminarMovimiento();
+        }
+      } else if (!ej.forzado && ej.transcurrido() >= ej.dur && (imu::rumbo() - ej.rumboAntes) * ej.dirGiro < 20) {
+        ej.forzado = true;   // casi no se ha movido: una rueda roza o le falta fuerza
+        ruedas(-ej.dirGiro * 255, ej.dirGiro * 255);
+        logf("# giro trabado: sube a PWM 255");
+      } else if (!ej.forzado) {
+        controlarVelocidadGiro();
       }
       return;
     case PULSO:
@@ -352,14 +546,20 @@ void atenderEjecutor() {
         if (imu::ok() && ej.ajustarGiro) {
           float falta = ej.rumboObj - imu::rumbo();   // > 0: falta girar a la derecha
           if (fabsf(falta) > par.giro_tol && ej.pulsos < MAX_PULSOS) {
+            // si el pulso anterior casi no lo movió (roce, una rueda más floja), el siguiente es más largo
+            if (ej.pulsos > 0 && fabsf(imu::rumbo() - ej.rumboAntes) < 1.0f) ej.tPulso = min(ej.tPulso + 40, 250);
             int d = falta > 0 ? 1 : -1;
             ej.pulsos++;
+            ej.rumboAntes = imu::rumbo();
             ruedas(-d * par.pwm_giro, d * par.pwm_giro);
-            ej.entrar(PULSO, par.t_pulso);
+            ej.entrar(PULSO, ej.tPulso);
             return;
           }
         }
-        if (imu::ok()) logf("# rumbo=%.1f objetivo=%.0f pulsos=%d", imu::rumbo(), ej.rumboObj, ej.pulsos);
+        if (imu::ok()) {
+          if (ej.ajustarGiro) logf("# rumbo=%.1f objetivo=%.0f pulsos=%d", imu::rumbo(), ej.rumboObj, ej.pulsos);
+          else logf("# rumbo=%.1f objetivo=%.0f lateral izq=%d der=%d", imu::rumbo(), ej.rumboObj, ej.latIzq, ej.latDer);
+        }
         siguienteAccion();
       }
       return;
@@ -511,6 +711,51 @@ bool calibrarQuieto() {
   return imu::calibrar();
 }
 
+// La vuelta: BFS desde donde quedó el carro (la meta, con la orientación con que llegó) hasta la celda de
+// salida, y al final los giros que falten para quedar mirando como arrancó el GO.
+bool planearVuelta() {
+  planner::Mapa m = mapa;
+  m.inicio = ej.pose;
+  m.meta_fila = mapa.inicio.fila;
+  m.meta_col = mapa.inicio.col;
+  if (!planner::bfs(m, costoGiro, rutaVuelta)) return false;
+  uint8_t ori = ej.pose.ori;
+  for (int i = 0; i < rutaVuelta.n; i++) {
+    if (rutaVuelta.movimientos[i] == 'R') ori = (ori + 1) % 4;
+    if (rutaVuelta.movimientos[i] == 'L') ori = (ori + 3) % 4;
+  }
+  int falta = (mapa.inicio.ori - ori + 4) % 4;   // 1 = R, 2 = R R, 3 = L
+  const char* giros = falta == 1 ? "R" : falta == 2 ? "RR" : falta == 3 ? "L" : "";
+  for (const char* g = giros; *g && rutaVuelta.n < planner::MAX_MOVIMIENTOS; g++) rutaVuelta.movimientos[rutaVuelta.n++] = *g;
+  return true;
+}
+
+// Arranca el GO o la vuelta. Calibra el giroscopio: rumbo 0 = orientación actual del carro.
+void recorrer(Stream& s, const char* nombre, const planner::Ruta& r, planner::Estado desde, bool volviendo) {
+  if (imu::ok() && !calibrarQuieto()) {
+    // si alguien lo estaba tocando, el sesgo sale mal y el carro se tuerce todo el recorrido
+    s.printf("ERR el carro se movió al calibrar el giroscopio (ruido=%.0f): dejarlo quieto y %s otra vez\n",
+             imu::ruidoCal(), nombre);
+    return;
+  }
+  s.printf("OK %s %d acciones%s\n", nombre, r.n, imu::ok() ? "" : " (sin giroscopio: giros por tiempo)");
+  if (volviendo) {
+    s.print("RUTA");
+    for (int i = 0; i < r.n; i++) s.printf(" %c", r.movimientos[i]);
+    s.println();
+  }
+  enMeta = false;
+  ej.recorrido = &r;
+  ej.volviendo = volviendo;
+  ej.rumboObj = 0;
+  ej.paredesEsperadas = ej.paredesVistas = 0;
+  ej.enRuta = true;
+  ej.idx = 0;
+  ej.pose = desde;
+  ej.tGo = millis();
+  siguienteAccion();
+}
+
 // ---------- consola: el mismo protocolo por Serial y por TCP ----------
 
 struct Consola {
@@ -585,6 +830,7 @@ void Consola::procesar(char* l) {
     }
   } else if (strcmp(cmd, "MAPA") == 0) {
     if (ej.moviendo()) detener("# mapa nuevo: parado");
+    enMeta = false;
     lector.empezar();
     recibiendoMapa = true;
     errorMapa = false;
@@ -597,7 +843,24 @@ void Consola::procesar(char* l) {
     prefs.putFloat("costo_giro", costoGiro);
     s->printf("OK costo_giro=%g\n", costoGiro);
     if (hayMapa) planear(*s);
+  } else if (strcmp(cmd, "MOTOR") == 0 && arg) {
+    char* v = strtok(nullptr, " ");
+    char* t = strtok(nullptr, " ");
+    bool der = toupper(arg[0]) == 'D';
+    if (ej.moviendo() || motorHasta) {
+      s->println("ERR ya se está moviendo (STOP primero)");
+    } else if (!v || (!der && toupper(arg[0]) != 'I')) {
+      s->println("ERR uso: MOTOR DER|IZQ <pwm -255..255> [ms]");
+    } else {
+      int pwm = constrain(atoi(v), -255, 255);
+      unsigned long ms = t ? constrain(atol(t), 10, 3000) : 300;
+      rumboMotor = imu::rumbo();
+      if (der) motorDer(pwm); else motorIzq(pwm);
+      motorHasta = millis() + ms;
+      s->printf("OK MOTOR %s pwm=%d (real %d) %lums\n", der ? "DER" : "IZQ", pwm, ajustarPwm(pwm), ms);
+    }
   } else if (strcmp(cmd, "STOP") == 0) {
+    motorHasta = 0;
     detener(nullptr);
     s->println("OK stop");
   } else if (strcmp(cmd, "GO") == 0) {
@@ -605,20 +868,21 @@ void Consola::procesar(char* l) {
       s->println("ERR no hay ruta (mandar el mapa primero)");
     } else if (ej.moviendo()) {
       s->println("ERR ya se está moviendo (STOP primero)");
-    } else if (imu::ok() && !calibrarQuieto()) {
-      // rumbo 0 = orientación de inicio: si alguien lo estaba tocando, el sesgo sale mal y el carro se tuerce
-      s->printf("ERR el carro se movió al calibrar el giroscopio (ruido=%.0f): dejarlo quieto y GO otra vez\n",
-                imu::ruidoCal());
     } else {
-      s->printf("OK GO %d acciones%s\n", ruta.n, imu::ok() ? "" : " (sin giroscopio: giros por tiempo)");
-      ej.rumboObj = 0;
-      ej.enRuta = true;
-      ej.idx = 0;
-      ej.pose = mapa.inicio;
-      ej.tGo = millis();
-      siguienteAccion();
+      recorrer(*s, "GO", ruta, mapa.inicio, false);
+    }
+  } else if (strcmp(cmd, "VOLVER") == 0) {
+    if (ej.moviendo()) {
+      s->println("ERR ya se está moviendo (STOP primero)");
+    } else if (!hayMapa || !enMeta) {
+      s->println("ERR VOLVER es después de un GO que llegó a la meta (si no, poner el carro en la salida a mano)");
+    } else if (!planearVuelta()) {
+      s->println("ERR no hay camino de la meta a la salida");
+    } else {
+      recorrer(*s, "VOLVER", rutaVuelta, ej.pose, true);
     }
   } else if (strcmp(cmd, "PASO") == 0 && arg) {
+    enMeta = false;   // movido a mano: ya no sabe con certeza dónde está
     char a = toupper(arg[0]);
     char* n = strtok(nullptr, " ");
     if (ej.moviendo()) {
@@ -665,6 +929,8 @@ void Consola::procesar(char* l) {
         if (imu::calibrar()) s->printf("OK imu calibrado: sesgo=%.1f ruido=%.1f rumbo=0\n", imu::sesgo(), imu::ruidoCal());
         else s->printf("ERR el carro se movió al calibrar (ruido=%.0f): sigue el sesgo anterior\n", imu::ruidoCal());
       }
+    } else if (arg && strcasecmp(arg, "DIAG") == 0) {
+      imu::diagnostico(*s);
     } else if (arg) {
       imuContinuo = strcasecmp(arg, "ON") == 0;
       s->printf("OK imu %s\n", imuContinuo ? "on" : "off");
@@ -672,11 +938,27 @@ void Consola::procesar(char* l) {
       s->printf("OK rumbo=%.1f sesgo=%.1f whoami=0x%02X imu_signo=%d\n", imu::rumbo(), imu::sesgo(),
                 imu::quienSoy(), par.imu_signo);
     }
+  } else if (strcmp(cmd, "BAT") == 0) {
+    float mv = leerPinBat(64);
+    if (arg && strcasecmp(arg, "CAL") == 0) {
+      // BAT CAL <voltios medidos con el multímetro en el plug DC, con el carro quieto>
+      char* v = strtok(nullptr, " ");
+      int k = v && mv > 100 ? (int)lroundf(atof(v) * 1e6f / mv) : 0;
+      if (k < 3000 || k > 5000) {
+        s->printf("ERR uso: BAT CAL <voltios del multímetro> (el pin da %.0f mV; ¿divisor bien conectado?)\n", mv);
+      } else {
+        par.bat_k = k;
+        s->printf("OK bat=%.2fV bat_k=%d (SAVE para guardarlo)\n", voltiosBat(mv), k);
+      }
+    } else {
+      s->printf("OK bat=%.2fV pin=%.0fmV min_mov=%.2fV bat_k=%d factor_pwm=%.3f\n", voltiosBat(mv), mv, batMin, par.bat_k,
+                factorBat());
+    }
   } else if (strcmp(cmd, "INFO") == 0) {
     if (hayMapa) s->printf("OK mapa=%dx%d", mapa.filas, mapa.cols);
     else s->print("OK mapa=ninguno");
-    s->printf(" ruta=%d costo_giro=%g fase=%s imu=%s reset=%s uptime=%lus clientes_wifi=%d hotspot=%s\n",
-              hayRuta ? ruta.n : 0, costoGiro, NOMBRE_FASE[ej.fase], imu::ok() ? "ok" : "no",
+    s->printf(" ruta=%d costo_giro=%g fase=%s imu=%s bat=%.2fV reset=%s uptime=%lus clientes_wifi=%d hotspot=%s\n",
+              hayRuta ? ruta.n : 0, costoGiro, NOMBRE_FASE[ej.fase], imu::ok() ? "ok" : "no", voltiosBat(leerPinBat(64)),
               nombreRazon(razonReset), millis() / 1000, WiFi.softAPgetStationNum(),
               WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "no");
   } else {
@@ -697,8 +979,8 @@ void atenderTcp() {
     consolaTcp = Consola();
     consolaTcp.s = &cliente;
     cliente.printf("# agente-laberinto. reset=%s. Comandos: MAPA ... FIN, PLAN, RUTA, COSTO_GIRO <v>, GO, "
-                   "PASO F|L|R|A, SET <p> <v>, GET, SAVE, SENS [ON|OFF], IMU [ON|OFF|CAL], "
-                   "RED [CONECTAR|BORRAR], RED_SSID <nombre>, RED_CLAVE <clave>, INFO, STOP\n",
+                   "VOLVER, PASO F|L|R|A, SET <p> <v>, GET, SAVE, SENS [ON|OFF], IMU [ON|OFF|CAL|DIAG], BAT [CAL <v>], "
+                   "RED [CONECTAR|BORRAR], RED_SSID <nombre>, RED_CLAVE <clave>, INFO, MOTOR DER|IZQ <pwm> [ms], STOP\n",
                    nombreRazon(razonReset));
   }
   if (cliente && cliente.connected()) consolaTcp.leer();
@@ -707,7 +989,11 @@ void atenderTcp() {
 // ---------- setup / loop ----------
 
 void setup() {
+#if DRIVER_DRV8833
+  uint8_t pines[] = {PIN_DER_AD, PIN_DER_AT, PIN_IZQ_AD, PIN_IZQ_AT};
+#else
   uint8_t pines[] = {PIN_DER_EN, PIN_IZQ_EN, PIN_DER_AD, PIN_DER_AT, PIN_IZQ_AD, PIN_IZQ_AT};
+#endif
   for (uint8_t p : pines) pinMode(p, OUTPUT);
   parar();
   Serial.begin(115200);
@@ -716,6 +1002,7 @@ void setup() {
   analogReadResolution(12);
   prefs.begin("agente", false);
   cargarParametros();
+  vBat = voltiosBat(leerPinBat(64));
   // Al prender, el giroscopio tarda en estabilizarse y la primera calibración suele salir ruidosa:
   // reintentar. Si igual no queda, el GO vuelve a calibrar.
   if (imu::iniciar(PIN_IMU_SDA, PIN_IMU_SCL, &par.imu_signo)) {
@@ -746,11 +1033,21 @@ void setup() {
 }
 
 void loop() {
+  if (motorHasta && (long)(millis() - motorHasta) >= 0) {   // fin de un MOTOR de prueba
+    parar();
+    motorHasta = 0;
+    logf("# fin MOTOR: rumbo %.1f -> %.1f (+ = giró a la derecha)", rumboMotor, imu::rumbo());
+  }
   ArduinoOTA.handle();
   atenderTcp();
   consolaSerial.leer();
   atenderEjecutor();
+  atenderBateria();
   if (imu::seCayo()) logf("# ERR el giroscopio dejó de responder (¿cable suelto?): giros por tiempo");
+  uint8_t pwr;
+  if (imu::seReinicio(pwr))
+    logf("# ERR el giroscopio se reinició (PWR_MGMT_1=0x%02X, ¿caída de voltaje?) en fase=%s der=%d izq=%d: reconfigurado",
+         pwr, NOMBRE_FASE[ej.fase], ultDer, ultIzq);
   atenderRed();
 
   if ((sensContinuo || imuContinuo) && millis() - ultimoSens >= 200) {
