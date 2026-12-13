@@ -107,6 +107,7 @@ class Planner(ABC):
 Agregar un algoritmo es crear un archivo en `pc/planners/` con un `@registrar class Algo(Planner)`. No hay que tocar nada más.
 
 ```
+python -m pc.generar --filas 8 --cols 8 --ciclos 0.15     # genera un mapa aleatorio válido
 python -m pc.planear maps/fisicos/mapa1.txt --algo all     # tabla comparativa
 python -m pc.simulador maps/fisicos/mapa1.txt --algo bfs   # dibuja el mapa y anima la ruta (--texto: en la terminal)
 python -m pc.comparar                                      # todos los algoritmos en todos los mapas → resultados/comparacion.csv
@@ -118,7 +119,8 @@ python -m pc.imprimir maps/fisicos/mapa1.txt               # PDF para el plotter
 - todos los algoritmos dan rutas válidas, y los que prometen ser óptimos lo son (contra un Dijkstra de referencia);
 - `test_planner_cpp.py` compila los planificadores del carro en el PC y exige **la misma ruta, costo y nodos expandidos** que `bfs.py` y `astar.py` en todos los mapas y en 60 mapas aleatorios (con ciclos y empates, hasta 16x16), y los mismos errores con mapas malos;
 - `test_enviar.py` prueba el protocolo contra un carro simulado;
-- `test_imprimir.py` verifica que las piezas del PDF cubren exactamente las paredes, sin superponerse.
+- `test_imprimir.py` verifica que las piezas del PDF cubren exactamente las paredes, sin superponerse;
+- `test_generar.py` comprueba que los mapas generados son siempre solubles, respetan las propiedades del árbol/ciclos y reproducen semillas.
 
 ## 4. Firmware (ESP32-S3)
 
