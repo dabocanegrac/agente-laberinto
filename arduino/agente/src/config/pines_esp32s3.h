@@ -10,11 +10,13 @@
 
 #if DRIVER_DRV8833
 // DRV8833: no tiene enable; el PWM va en las entradas. STBY a 3.3V; VM al interruptor de motores;
-// AO1/AO2 = llanta derecha, BO1/BO2 = llanta izquierda. GPIO 7 y 8 (los ENA/ENB del L298N) quedan libres.
-const uint8_t PIN_DER_AD  = 15;  // AIN1
-const uint8_t PIN_DER_AT  = 16;  // AIN2
-const uint8_t PIN_IZQ_AD  = 17;  // BIN1
-const uint8_t PIN_IZQ_AT  = 18;  // BIN2
+// AO1/AO2 = llanta izquierda, BO1/BO2 = llanta derecha (ver abajo). GPIO 7 y 8 (los ENA/ENB del L298N) quedan libres.
+// Con los motores soldados al adaptador (13/12/2026, probado con MOTOR DER/IZQ): la salida A del DRV mueve la
+// llanta IZQUIERDA y la B la DERECHA, y adelante es AIN2/BIN2 en alto. Se corrige aquí en vez de recablear.
+const uint8_t PIN_DER_AD  = 18;  // BIN2
+const uint8_t PIN_DER_AT  = 17;  // BIN1
+const uint8_t PIN_IZQ_AD  = 16;  // AIN2
+const uint8_t PIN_IZQ_AT  = 15;  // AIN1
 #else
 const uint8_t PIN_DER_EN  = 7;   // ENA, PWM
 const uint8_t PIN_DER_AD  = 15;  // IN1, HIGH = adelante

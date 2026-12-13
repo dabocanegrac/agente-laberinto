@@ -2,7 +2,23 @@
 
 Rama `hardware/drv8833`. Objetivo para el lunes 14: recuperar primero la navegación con el DRV, luego integrar la cámara para detectar las líneas negras del laberinto. El historial de octubre al final describe el montaje anterior.
 
-**Siguiente paso: conectar los sensores con batería y USB desconectados.** Daniel confirmó la conexión del DRV al shield. Falta confirmar las borneras de potencia y motores, el cable de señal del divisor y la versión cargada en las placas. Aún no hay prueba de movimiento con el nuevo driver.
+**Siguiente paso: calibrar en el piso** (la compensación por batería quedó prendida con `v_ref=735`, así que no hace falta cargar antes; giros `PASO R`/`PASO L` ×4, luego `PASO F 2` para `t_celda` y `SENS` sobre el papel). Los PWM guardados (`pwm=168`, `pwm_giro=154`, `pwm_freno=98`, `pwm_aprox=115`, `pwm_min=112`) son de la época del L298N y hay que revisarlos con el DRV.
+
+**Verificado el 13/12 (tarde), con el S3 subido por OTA (`DRIVER_DRV8833 1`):**
+
+- Batería: `BAT CAL 7.37` (multímetro en el jack) → `bat_k=3435`; `v_caida=30`. Guardado con `SAVE`. El pack estaba en 7,37 V (media carga).
+- Sensores: blanco 37–76, cinta 751–962 (umbral 100). En una lectura posterior el derecho dio 107–112 sobre la superficie donde estaba el carro: revisar su altura sobre el papel y, si hace falta, subir `umbral` a ~200.
+- Giroscopio: whoami 0x68, giro a mano a la izquierda = rumbo negativo (correcto, `imu_signo=1`), deriva 0,1° en 15 s.
+- Motores con ruedas en el aire: `PASO F 3` hace girar las dos ruedas hacia adelante y parejas. El pack cae de 7,36 a ~6,93 V al arrancar y se recupera; sin reinicios.
+- En el piso, los motores estaban cruzados: la salida A del DRV mueve la llanta izquierda y la B la derecha, y adelante es AIN2/BIN2 en alto. Se corrigió en `pines_esp32s3.h`, sin recablear (con los lados cruzados la corrección de rumbo empujaba al revés: −23° en 2 celdas). Nuevo comando de prueba `MOTOR DER|IZQ <pwm> [ms]`.
+- Freno: con el DRV se usa el freno en corto de los MOSFET (`pwm_freno=0`, `t_freno=80`) en vez de la contramarcha. En 8 giros el error quedó entre −0,3° y +2,4° con 2 pulsos, contra −3,7° a +1,9° con 10 pulsos usando contramarcha.
+- Giros: `giro_antic_r=3` (error medio 0,0°, de −1,5° a +1,7°), `giro_antic_l=2` (con 3 le faltaba 1,6° en promedio; con 2 se pasa 0,8°). Ningún giro necesitó pulsos con estos valores. Cada giro tarda ~0,9 s y el pack cae a ~6,6 V.
+- Avance calibrado (celda 22 cm, pack 7,3 V, compensación `v_ref=735`, freno en seco): `t_celda=373` → 44 cm en `PASO F 2`, rumbo final −1,2° sin pulsos. Todo guardado con `SAVE`.
+- Pared (`PASO F 1` + `PASO A` desde la salida): con `pwm_aprox=115` quedaba a 13 cm y torcido 3,5° (115 es casi el mínimo con el DRV); con 168, a 8 cm; con **150, a 10 cm** y derecho (0,3°). `t_alinear=0`. Con el freno en seco ya no hace falta la aproximación lenta del L298N. Guardado.
+- **Ruta B (`prueba_4x4_u.txt`) completa con el DRV: META en 15,0 s, paredes 9/9, 0 pulsos** (con el L298N fue 15,6 s). Al terminar los avances el rumbo queda a 2–6° del objetivo, y el giro siguiente lo corrige. Ojo: el carro tenía guardado otro mapa; antes de un GO, mandar el mapa con `pc.enviar` (compara la ruta con Python).
+- En esa corrida se montó sobre la pared izquierda al entrar a la meta. Daniel lo atribuye a los giros, así que se cambió a **giros lentos y precisos**: `giro_vel=70`, `giro_vel_min=30`, `giro_lento=70`, `t_giro=900` (el límite de 3 × `t_giro` cortaba los giros lentos), `giro_tol=2` (con 1 los pulsos oscilan), `pausa=200`, `giro_antic_r=2`, `giro_antic_l=1`. En 4R+4L: errores de −0,7° a +0,4°, sin pulsos. Cada giro tarda ~1,5 s (antes ~0,9 s). Guardado. Falta comprobar en un GO si se sigue corriendo de lugar (el giroscopio mide el ángulo, no el desplazamiento).
+- Siguiente: ruta A, varias corridas seguidas para ver la repetibilidad; después, integrar la cámara. `t_pulso=40` puede ser corto con el DRV (en un giro 8 pulsos no movieron el carro): subir a ~60 si vuelve a pasar.
+- En el Mac, iTerm ya tiene el permiso de Red local; el carro se conecta solo al hotspot del celular (`Dabx`) si está prendido antes que el carro (quedó en 10.131.138.33); `networksetup -setairportnetwork en0 agente-laberinto laberinto2026` pasa el Mac a la red del carro.
 
 ## Lo que quedó montado
 

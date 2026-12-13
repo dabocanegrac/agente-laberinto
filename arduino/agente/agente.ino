@@ -19,6 +19,7 @@
 //   RED               estado del hotspot e IP; RED CONECTAR (re)conecta; RED BORRAR lo olvida
 //   INFO              estado
 //   STOP              para los motores (también corta un GO)
+//   MOTOR DER|IZQ <pwm> [ms]   mueve UNA rueda (pwm -255..255, + = adelante) por ms (300 por defecto, máx 3000)
 // Respuestas: "OK ...", "ERR ...", "RUTA F F L ..."; el log empieza con '#'.
 // Lo más fácil es mandarlo desde el PC: python -m pc.enviar <mapa.txt>, y la consola: python -m pc.consola
 //
@@ -232,6 +233,9 @@ Lectura leerSensores() {
 bool negro(int v) { return v > par.umbral; }
 
 // ---------- ejecutor: máquina de estados sin delay (STOP y OTA siguen funcionando) ----------
+
+unsigned long motorHasta = 0;   // MOTOR de prueba en curso (millis de fin), 0 = ninguno
+float rumboMotor = 0;
 
 enum Fase { QUIETO, AVANZAR, BUSCAR_LINEA, ALINEAR, GIRAR, PULSO, PAUSA };
 const char* NOMBRE_FASE[] = {"QUIETO", "AVANZAR", "BUSCAR_LINEA", "ALINEAR", "GIRAR", "PULSO", "PAUSA"};
@@ -813,7 +817,24 @@ void Consola::procesar(char* l) {
     prefs.putFloat("costo_giro", costoGiro);
     s->printf("OK costo_giro=%g\n", costoGiro);
     if (hayMapa) planear(*s);
+  } else if (strcmp(cmd, "MOTOR") == 0 && arg) {
+    char* v = strtok(nullptr, " ");
+    char* t = strtok(nullptr, " ");
+    bool der = toupper(arg[0]) == 'D';
+    if (ej.moviendo() || motorHasta) {
+      s->println("ERR ya se está moviendo (STOP primero)");
+    } else if (!v || (!der && toupper(arg[0]) != 'I')) {
+      s->println("ERR uso: MOTOR DER|IZQ <pwm -255..255> [ms]");
+    } else {
+      int pwm = constrain(atoi(v), -255, 255);
+      unsigned long ms = t ? constrain(atol(t), 10, 3000) : 300;
+      rumboMotor = imu::rumbo();
+      if (der) motorDer(pwm); else motorIzq(pwm);
+      motorHasta = millis() + ms;
+      s->printf("OK MOTOR %s pwm=%d (real %d) %lums\n", der ? "DER" : "IZQ", pwm, ajustarPwm(pwm), ms);
+    }
   } else if (strcmp(cmd, "STOP") == 0) {
+    motorHasta = 0;
     detener(nullptr);
     s->println("OK stop");
   } else if (strcmp(cmd, "GO") == 0) {
@@ -933,7 +954,7 @@ void atenderTcp() {
     consolaTcp.s = &cliente;
     cliente.printf("# agente-laberinto. reset=%s. Comandos: MAPA ... FIN, PLAN, RUTA, COSTO_GIRO <v>, GO, "
                    "VOLVER, PASO F|L|R|A, SET <p> <v>, GET, SAVE, SENS [ON|OFF], IMU [ON|OFF|CAL|DIAG], BAT [CAL <v>], "
-                   "RED [CONECTAR|BORRAR], RED_SSID <nombre>, RED_CLAVE <clave>, INFO, STOP\n",
+                   "RED [CONECTAR|BORRAR], RED_SSID <nombre>, RED_CLAVE <clave>, INFO, MOTOR DER|IZQ <pwm> [ms], STOP\n",
                    nombreRazon(razonReset));
   }
   if (cliente && cliente.connected()) consolaTcp.leer();
@@ -986,6 +1007,11 @@ void setup() {
 }
 
 void loop() {
+  if (motorHasta && (long)(millis() - motorHasta) >= 0) {   // fin de un MOTOR de prueba
+    parar();
+    motorHasta = 0;
+    logf("# fin MOTOR: rumbo %.1f -> %.1f (+ = giró a la derecha)", rumboMotor, imu::rumbo());
+  }
   ArduinoOTA.handle();
   atenderTcp();
   consolaSerial.leer();
