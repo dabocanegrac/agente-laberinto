@@ -16,6 +16,7 @@ import errno
 import json
 import os
 import queue
+import re
 import socket
 import sys
 import threading
@@ -29,12 +30,14 @@ from urllib.parse import parse_qs, urlparse
 from pc import mapa as mapas
 from pc.enviar import PUERTO_TCP, _ips_locales, conectar_tcp
 from pc.modelo import COSTO_GIRO
+from pc.demo_entreno import Entreno, ultimas_fotos
 from pc.planners import REGISTRO, ejecutar
 
 RAIZ = Path(__file__).resolve().parent.parent
 CARPETA_MAPAS = RAIZ / "maps"
 PAGINA = Path(__file__).resolve().parent / "demo" / "index.html"
-SCRIPT_EXPLORAR = Path(__file__).resolve().parent / "demo" / "explorar.js"
+CARPETA_PAGINA = Path(__file__).resolve().parent / "demo"
+ESTATICOS = {"/explorar.js": "text/javascript", "/entreno.js": "text/javascript", "/presentacion": "text/html"}
 CARPETA_REPETICIONES = RAIZ / "resultados" / "exploracion"   # logs de EXPLORAR que la página puede repetir
 CARPETA_FOTOS = RAIZ / "datos" / "camara"                     # fotos de entrenamiento (etiquetas.csv)
 MODELO_H = RAIZ / "arduino" / "agente" / "src" / "vision" / "modelo.h"
@@ -79,6 +82,7 @@ class Carro:
         self.grabacion = None                # líneas de la corrida de EXPLORAR en curso (se guardan para repetirla)
         self.fin_grabacion = 0.0
         self.archivo_grabacion = None
+        self.oyentes = []                    # funciones que reciben cada línea del carro (pestaña Entrenamiento)
 
     def publicar(self, evento):
         if evento["tipo"] == "linea":
@@ -87,24 +91,29 @@ class Carro:
             q.put(evento)
 
     def grabar(self, texto):
-        """Guarda cada corrida de EXPLORAR en resultados/exploracion/ (con fotos) para repetirla en la página."""
+        """Guarda cada corrida de EXPLORAR (con las fotos) para repetirla en la página: las que llegan a la meta en
+        resultados/exploracion/<fecha>_meta_<s>s.log, las demás en resultados/exploracion/fallidas/."""
         if texto.startswith("OK EXPLORAR"):
-            self.grabacion, self.fin_grabacion = [], 0.0
-            self.archivo_grabacion = CARPETA_REPETICIONES / time.strftime("%Y-%m-%d_%H%M%S_vivo.log")
+            self.grabacion, self.fin_grabacion, self.archivo_grabacion = [], 0.0, None
+            self.fecha_grabacion = time.strftime("%Y-%m-%d_%H%M%S")
         if self.grabacion is None:
             return
         if self.fin_grabacion and time.time() - self.fin_grabacion > 5:
             self.grabacion = None   # después del final solo se agregan unos segundos (el CREENCIA)
             return
         self.grabacion.append(texto)
-        if texto.startswith("OK META explorando") or texto.startswith("ERR") or texto == "OK stop":
-            self.fin_grabacion = self.fin_grabacion or time.time()
-        if self.fin_grabacion:
-            resultado = "llegó a la meta" if any(l.startswith("OK META") for l in self.grabacion) else "no llegó"
-            CARPETA_REPETICIONES.mkdir(parents=True, exist_ok=True)
-            self.archivo_grabacion.write_text(
-                f"## Corrida en vivo de EXPLORAR ({time.strftime('%d/%m/%Y %H:%M')}): {resultado}.\n"
-                + "\n".join(self.grabacion) + "\n", encoding="utf-8")
+        if not self.fin_grabacion and (texto.startswith("OK META explorando") or texto.startswith("ERR") or texto == "OK stop"):
+            self.fin_grabacion = time.time()
+            m = re.match(r"OK META explorando en ([\d.]+) s", texto)
+            if m:
+                self.archivo_grabacion = CARPETA_REPETICIONES / f"{self.fecha_grabacion}_meta_{float(m[1]):.0f}s.log"
+                self.nota_grabacion = f"Corrida en vivo de EXPLORAR ({time.strftime('%d/%m/%Y %H:%M')}): llegó a la meta en {m[1]} s."
+            else:
+                self.archivo_grabacion = CARPETA_REPETICIONES / "fallidas" / f"{self.fecha_grabacion}.log"
+                self.nota_grabacion = f"Corrida en vivo de EXPLORAR ({time.strftime('%d/%m/%Y %H:%M')}): no llegó ({texto})."
+        if self.archivo_grabacion:
+            self.archivo_grabacion.parent.mkdir(parents=True, exist_ok=True)
+            self.archivo_grabacion.write_text(f"## {self.nota_grabacion}\n" + "\n".join(self.grabacion) + "\n", encoding="utf-8")
 
     def estado(self):
         return {"tipo": "estado", "conectado": self.sock is not None, "ip": self.ip_actual}
@@ -138,6 +147,8 @@ class Carro:
                     if texto:
                         self.publicar({"tipo": "linea", "texto": texto, "t": time.time()})
                         self.grabar(texto)
+                        for oyente in list(self.oyentes):
+                            oyente(texto)
             except OSError:
                 pass
             with self.lock:
@@ -180,13 +191,31 @@ def describir_mapa(relativa, costo_giro):
     }
 
 
+def _resumen_corrida(p, nombre, exitosa):
+    lineas = p.read_text(encoding="utf-8").splitlines()
+    meta = next((l for l in lineas if l.startswith("OK META explorando")), "")
+    seg = re.search(r"en ([\d.]+) s", meta)
+    inicio = next((l for l in lineas if l.startswith("OK EXPLORAR")), "")
+    tam = re.search(r"(\d+x\d+)", inicio)
+    return {"nombre": nombre, "exitosa": exitosa, "segundos": float(seg[1]) if seg else None,
+            "consultas": sum(l.startswith("# cámara en") for l in lineas), "fotos": sum(l.startswith("IMG ") for l in lineas),
+            "tamano": tam[1] if tam else "", "nota": " ".join(l[3:] for l in lineas if l.startswith("## "))}
+
+
 def listar_repeticiones():
-    return sorted(p.stem for p in CARPETA_REPETICIONES.glob("*.log")) if CARPETA_REPETICIONES.is_dir() else []
+    """Corridas guardadas, las más nuevas primero: las que llegaron a la meta y después las fallidas."""
+    if not CARPETA_REPETICIONES.is_dir():
+        return []
+    buenas = [_resumen_corrida(p, p.stem, True) for p in sorted(CARPETA_REPETICIONES.glob("*.log"), reverse=True)]
+    malas = [_resumen_corrida(p, f"fallidas/{p.stem}", False)
+             for p in sorted((CARPETA_REPETICIONES / "fallidas").glob("*.log"), reverse=True)]
+    return buenas + malas
 
 
 def leer_repeticion(nombre):
+    base = CARPETA_REPETICIONES.resolve()
     p = (CARPETA_REPETICIONES / f"{nombre}.log").resolve()
-    if p.parent != CARPETA_REPETICIONES.resolve() or not p.is_file():
+    if p.parent not in (base, base / "fallidas") or not p.is_file():
         raise ValueError("no existe esa repetición")
     lineas = p.read_text(encoding="utf-8").splitlines()
     return {"nombre": nombre, "nota": " ".join(l[3:] for l in lineas if l.startswith("## ")),
@@ -209,7 +238,6 @@ def foto_de_pose(fila, col, ori):
 
 
 def info_modelo():
-    import re
     texto = MODELO_H.read_text(encoding="utf-8") if MODELO_H.is_file() else ""
     nota = re.search(r'MODELO_NOTA\[\] = "([^"]*)"', texto)
     acierto = re.search(r"MODELO_ACIERTO\[\] = \{([^}]*)\}", texto)
@@ -221,7 +249,9 @@ def info_modelo():
     }
 
 
-def manejador(carro):
+def manejador(carro, entreno=None):
+    entreno = entreno or Entreno(carro)
+
     class Manejador(BaseHTTPRequestHandler):
         def log_message(self, *args):   # sin una línea por cada petición en la terminal
             pass
@@ -241,8 +271,13 @@ def manejador(carro):
             try:
                 if url.path == "/":
                     self.responder(200, PAGINA.read_bytes(), "text/html; charset=utf-8")
-                elif url.path == "/explorar.js":
-                    self.responder(200, SCRIPT_EXPLORAR.read_bytes(), "text/javascript; charset=utf-8")
+                elif url.path in ESTATICOS:
+                    archivo = CARPETA_PAGINA / (url.path.strip("/") + (".html" if ESTATICOS[url.path] == "text/html" else ""))
+                    self.responder(200, archivo.read_bytes(), ESTATICOS[url.path] + "; charset=utf-8")
+                elif url.path == "/api/entreno/estado":
+                    self.responder(200, entreno.estado())
+                elif url.path == "/api/entreno/fotos":
+                    self.responder(200, ultimas_fotos(int(q.get("n", [12])[0])))
                 elif url.path == "/api/repeticiones":
                     self.responder(200, listar_repeticiones())
                 elif url.path == "/api/repeticion":
@@ -272,6 +307,24 @@ def manejador(carro):
                     if not linea or "\n" in linea or "\r" in linea:
                         raise ValueError("un comando por vez")
                     self.responder(200, {"ok": carro.enviar(linea, bool(datos.get("auto")))})
+                elif self.path == "/api/entreno/juntar":
+                    entreno.juntar(ruta_mapa(datos["ruta"]), datos.get("tomas", 2), datos.get("pausa", 1500))
+                    self.responder(200, {"ok": True})
+                elif self.path == "/api/entreno/parar":
+                    entreno.parar()
+                    self.responder(200, {"ok": True})
+                elif self.path == "/api/entreno/entrenar":
+                    entreno.entrenar(datos.get("epocas", 40), bool(datos.get("fuerte")))
+                    self.responder(200, {"ok": True})
+                elif self.path == "/api/entreno/restaurar":
+                    entreno.restaurar()
+                    self.responder(200, {"ok": True})
+                elif self.path == "/api/entreno/subir":
+                    ip = carro.ip_actual or carro.ip
+                    if not ip:
+                        raise ValueError("no sé la IP del carro (conéctalo primero)")
+                    entreno.subir(ip)
+                    self.responder(200, {"ok": True})
                 elif self.path == "/api/mapa/enviar":
                     m = mapas.leer(ruta_mapa(datos["ruta"]))
                     costo = float(datos.get("costo_giro", COSTO_GIRO))

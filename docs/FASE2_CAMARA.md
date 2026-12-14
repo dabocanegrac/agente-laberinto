@@ -146,6 +146,16 @@ Pestaña **Exploración con cámara · red neuronal**:
   `2026-12-14_meta_31s` es la corrida que llegó con el mapa perfecto. También se puede abrir directo:
   `http://localhost:8000/?modo=explorar&repetir=2026-12-14_meta_31s&mapa=maps/simulados/prueba_4x4.txt`.
 
+Pestaña **Corridas**: cada `EXPLORAR` que llega a la meta queda en `resultados/exploracion/<fecha>_meta_<s>s.log`
+(con las fotos reales) y las que no, en `resultados/exploracion/fallidas/`; todas se pueden repetir.
+
+Pestaña **Entrenamiento** (para un sitio nuevo: otro piso u otra luz): 1) el carro recorre el mapa elegido y se
+juntan fotos etiquetadas, que se **suman** a `datos/camara/`; 2) se entrena en el PC (guarda el modelo anterior
+en `build/modelo_anterior.h`, con botón para volver a él); 3) compila y sube el firmware por OTA. Antes de
+reentrenar, conviene probar con «Mirar» en 3-4 celdas del borde: si la red acierta, no hace falta.
+
+Pestaña **Presentación**: diapositivas sobre la red (`pc/demo/presentacion.html`).
+
 ## 6. Calibración con la cámara montada
 
 El peso de la cámara cambió el avance. Medido el 14/12/2026, con `t_celda=301`, `t_arranque=65` (ms que se

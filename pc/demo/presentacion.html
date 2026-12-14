@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La red neuronal del agente</title>
+<style>
+:root { --fondo: #0c0e11; --texto: #eef0f3; --suave: #9aa3ad; --acento: #5b8def; --naranja: #ff7a2f; --verde: #40c057; --rojo: #f06595; --panel: #161a1f; --borde: #2b3036; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--fondo); color: var(--texto); font: 18px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+.diapo { position: absolute; inset: 0; padding: 5vh 7vw; display: flex; flex-direction: column; justify-content: center; opacity: 0; transform: translateX(40px); transition: opacity .45s, transform .45s; pointer-events: none; }
+.diapo.activa { opacity: 1; transform: none; pointer-events: auto; }
+.diapo.antes { transform: translateX(-40px); }
+h1 { font-size: clamp(34px, 5.2vw, 68px); line-height: 1.08; margin: 0 0 .3em; letter-spacing: -.02em; }
+h2 { font-size: clamp(26px, 3.4vw, 44px); margin: 0 0 .5em; letter-spacing: -.015em; }
+.etiqueta { color: var(--acento); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 14px; margin-bottom: 14px; }
+p, li { font-size: clamp(17px, 1.6vw, 23px); color: #d6dae0; }
+.suave { color: var(--suave); }
+b, strong { color: var(--texto); }
+.acento { color: var(--acento); } .naranja { color: var(--naranja); } .verde { color: var(--verde); }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; align-items: center; }
+.cifras { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 30px; }
+.cifra { background: var(--panel); border: 1px solid var(--borde); border-radius: 14px; padding: 18px 20px; }
+.cifra b { display: block; font-size: clamp(28px, 3.4vw, 46px); letter-spacing: -.02em; color: var(--acento); }
+.cifra span { color: var(--suave); font-size: 15px; }
+.tarjeta { background: var(--panel); border: 1px solid var(--borde); border-radius: 14px; padding: 18px 22px; }
+.fotos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.fotos figure { margin: 0; }
+.fotos canvas { width: 100%; image-rendering: pixelated; border-radius: 8px; display: block; background: #222; }
+.fotos figcaption { font-size: 14px; color: var(--suave); margin-top: 6px; font-family: ui-monospace, Menlo, monospace; }
+svg text { font-family: system-ui, sans-serif; }
+ul { padding-left: 1.1em; } li { margin: .35em 0; }
+code { font-family: ui-monospace, Menlo, monospace; font-size: .88em; background: var(--panel); border: 1px solid var(--borde); border-radius: 6px; padding: 1px 6px; }
+.pie { position: fixed; left: 7vw; right: 7vw; bottom: 3vh; display: flex; justify-content: space-between; color: var(--suave); font-size: 13px; z-index: 2; }
+.barra { position: fixed; left: 0; bottom: 0; height: 3px; background: var(--acento); transition: width .45s; z-index: 2; }
+.paso { opacity: 0; transform: translateY(10px); transition: opacity .4s, transform .4s; }
+.diapo.activa .paso { opacity: 1; transform: none; }
+.diapo.activa .paso:nth-child(2) { transition-delay: .15s; } .diapo.activa .paso:nth-child(3) { transition-delay: .3s; } .diapo.activa .paso:nth-child(4) { transition-delay: .45s; }
+.flujo { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 20px; }
+.flujo .caja { background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 14px 18px; font-size: 18px; text-align: center; }
+.flujo .caja small { display: block; color: var(--suave); font-size: 13px; margin-top: 4px; }
+.flujo .flecha { color: var(--acento); font-size: 26px; }
+table { border-collapse: collapse; font-size: clamp(15px, 1.3vw, 19px); }
+td, th { padding: 8px 14px; border-bottom: 1px solid var(--borde); text-align: left; }
+th { color: var(--suave); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .diapo, .paso, .barra { transition: none; } }
+</style>
+</head>
+<body>
+
+<section class="diapo">
+  <div class="etiqueta">Agente laberinto · Fase 2</div>
+  <h1>Un carro que ve las paredes<br>con una <span class="acento">red neuronal</span><br>que corre en su propio chip</h1>
+  <p class="suave">ESP32-CAM + red convolucional en el ESP32-S3 (TensorFlow Lite Micro + ESP-NN)</p>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">El problema</div>
+  <h2>En la fase 1 el carro conocía el mapa.<br>¿Y si no lo conoce?</h2>
+  <div class="cols">
+    <div>
+      <p class="paso">Solo sabe el <b>tamaño</b> del laberinto, dónde <b>sale</b> y dónde está la <b>meta</b>.</p>
+      <p class="paso">Tiene que <b>descubrir las paredes</b> mientras avanza, y decidir por dónde ir con lo que sabe hasta ese momento.</p>
+      <p class="paso">Los sensores infrarrojos solo ven lo que está <b>justo debajo</b>. Para ver las paredes que vienen hace falta una <span class="acento">cámara</span>… y alguien que entienda la foto.</p>
+    </div>
+    <svg viewBox="0 0 260 260" class="paso">
+      <g stroke="#2b3036" stroke-width="2" stroke-dasharray="6 6">
+        <line x1="20" y1="80" x2="240" y2="80"/><line x1="20" y1="135" x2="240" y2="135"/><line x1="20" y1="190" x2="240" y2="190"/>
+        <line x1="75" y1="25" x2="75" y2="245"/><line x1="130" y1="25" x2="130" y2="245"/><line x1="185" y1="25" x2="185" y2="245"/>
+      </g>
+      <rect x="20" y="25" width="220" height="220" fill="none" stroke="#eef0f3" stroke-width="6"/>
+      <rect x="192" y="197" width="42" height="42" rx="8" fill="none" stroke="#40c057" stroke-width="4"/>
+      <text x="213" y="223" fill="#40c057" font-size="13" text-anchor="middle" font-weight="700">META</text>
+      <rect x="33" y="38" width="30" height="34" rx="7" fill="#ff7a2f"/>
+      <text x="130" y="140" fill="#9aa3ad" font-size="40" text-anchor="middle">?</text>
+    </svg>
+  </div>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">Qué ve la cámara</div>
+  <h2>Una foto de 64 × 48 en grises</h2>
+  <div class="cols">
+    <div>
+      <p class="paso">La ESP32-CAM toma la foto, la reduce a <b>64×48</b> (promedio de bloques de 5×5) y se la manda al S3 <b>por cable</b> (UART): ~0,3 s.</p>
+      <p class="paso">Está inclinada hacia adelante: ve la <b>celda siguiente</b> y parte de la de <b>2 adelante</b>.</p>
+      <p class="paso"><span class="naranja">Punto ciego:</span> la línea de enfrente de su propia celda queda bajo la nariz del carro. Eso es importante más adelante.</p>
+    </div>
+    <svg viewBox="0 0 220 290" class="paso">
+      <rect x="40" y="10" width="140" height="85" fill="#161a1f" stroke="#2b3036"/><rect x="40" y="95" width="140" height="85" fill="#161a1f" stroke="#2b3036"/>
+      <rect x="40" y="180" width="140" height="85" fill="#3a2618" stroke="#2b3036"/>
+      <path d="M95,185 L70,15 L150,15 L125,185 Z" fill="#5b8def" opacity=".14"/>
+      <g stroke="#5b8def" stroke-width="6" stroke-linecap="round">
+        <line x1="40" y1="95" x2="40" y2="180"/><line x1="40" y1="10" x2="180" y2="10"/><line x1="180" y1="10" x2="180" y2="95"/>
+      </g>
+      <line x1="40" y1="180" x2="180" y2="180" stroke="#ff7a2f" stroke-width="4" stroke-dasharray="5 6"/>
+      <text x="110" y="198" fill="#ff7a2f" font-size="12" text-anchor="middle">no la ve</text>
+      <text x="190" y="140" fill="#9aa3ad" font-size="12">siguiente</text><text x="190" y="55" fill="#9aa3ad" font-size="12">2 adelante</text>
+      <rect x="92" y="212" width="36" height="42" rx="8" fill="#ff7a2f"/><circle cx="110" cy="208" r="6" fill="#eef0f3"/>
+    </svg>
+  </div>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">La pregunta que contesta la red</div>
+  <h2>6 preguntas de sí o no</h2>
+  <div class="cols">
+    <table class="paso">
+      <tr><th></th><th>Celda siguiente</th><th>2 adelante</th></tr>
+      <tr><td>¿Pared a la izquierda?</td><td class="acento">izq1</td><td class="acento">izq2</td></tr>
+      <tr><td>¿Pared a la derecha?</td><td class="acento">der1</td><td class="acento">der2</td></tr>
+      <tr><td>¿Pared al fondo?</td><td class="acento">fondo1</td><td class="acento">fondo2</td></tr>
+    </table>
+    <div class="paso">
+      <p>Es <b>clasificación multi-etiqueta</b>: cada salida es una sigmoide independiente (probabilidad de pared), no una sola clase.</p>
+      <p>Si la celda de 2 adelante queda <b>fuera del laberinto</b>, esa respuesta no existe: en el entrenamiento se <b>enmascara</b> y no cuenta en la pérdida.</p>
+    </div>
+  </div>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">Los datos</div>
+  <h2>Fotos que se etiquetan solas</h2>
+  <div class="cols">
+    <div>
+      <p class="paso">Truco: en un laberinto <b>que sí conocemos</b>, el carro lo recorre entero con el mismo control del <code>GO</code> (giroscopio + sensores) y en cada parada se toman fotos.</p>
+      <p class="paso">La etiqueta sale del <b>mapa</b>: en la pose (fila, columna, orientación), ¿qué paredes tiene adelante? Nadie etiqueta a mano.</p>
+      <p class="paso"><b id="p-fotos">220</b> fotos de dos recorridos del laberinto de prueba (de ida y de vuelta).</p>
+    </div>
+    <div class="fotos paso" id="p-galeria"></div>
+  </div>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">La arquitectura</div>
+  <h2>Una red convolucional diminuta</h2>
+  <svg viewBox="0 0 1000 300" style="width:100%;max-height:44vh" class="paso" id="p-arq"></svg>
+  <div class="cifras">
+    <div class="cifra paso"><b>3</b><span>convoluciones 3×3 con paso 2 (8 → 16 → 32 filtros, ReLU)</span></div>
+    <div class="cifra paso"><b>~15 mil</b><span>parámetros</span></div>
+    <div class="cifra paso"><b id="p-kb">21 KB</b><span>el modelo, en int8</span></div>
+    <div class="cifra paso"><b>6</b><span>sigmoides de salida</span></div>
+  </div>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">El entrenamiento</div>
+  <h2>Keras en el PC → int8 en el chip</h2>
+  <div class="flujo paso">
+    <div class="caja">Fotos + etiquetas<small>datos/camara</small></div><span class="flecha">→</span>
+    <div class="caja">Normalizar<small>mín–máx por foto</small></div><span class="flecha">→</span>
+    <div class="caja">Aumentar<small>brillo, contraste, ruido, corrimientos</small></div><span class="flecha">→</span>
+    <div class="caja">Entrenar<small>Keras · pérdida con máscara</small></div><span class="flecha">→</span>
+    <div class="caja">Cuantizar<small>TFLite int8</small></div><span class="flecha">→</span>
+    <div class="caja">modelo.h<small>arreglo de bytes en C</small></div>
+  </div>
+  <ul style="margin-top:30px">
+    <li class="paso"><b>Normalizar igual</b> en Python y en el C++ del carro: si no, la red ve otra cosa en el chip.</li>
+    <li class="paso"><b>Cuantizar a int8</b> (pesos y activaciones de 8 bits): 4 veces más chico y mucho más rápido. El acierto se mide <b>con el modelo ya cuantizado</b>.</li>
+    <li class="paso">80 % para aprender, 20 % para validar: <span class="verde" id="p-acierto">100 % en la celda siguiente</span>.</li>
+  </ul>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">En el carro</div>
+  <h2>La inferencia corre en el ESP32-S3</h2>
+  <div class="cols">
+    <div>
+      <p class="paso"><b>TensorFlow Lite Micro</b>: el intérprete para microcontroladores (sin sistema operativo, sin memoria dinámica: una "arena" fija de 96 KB).</p>
+      <p class="paso"><b>ESP-NN</b>: las convoluciones usan las <b>instrucciones vectoriales (SIMD)</b> del S3. Para eso elegimos este chip.</p>
+      <p class="paso">Ningún computador ayuda: foto, red, mapa y plan pasan <b>dentro del carro</b>.</p>
+    </div>
+    <div class="cifras paso" style="grid-template-columns:1fr 1fr">
+      <div class="cifra"><b>~12 ms</b><span>por inferencia</span></div>
+      <div class="cifra"><b>~0,3 s</b><span>la foto por cable</span></div>
+      <div class="cifra"><b>96 KB</b><span>de RAM para la red</span></div>
+      <div class="cifra"><b>0</b><span>internet / PC necesarios</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">Cómo la usa el agente</div>
+  <h2>Mirar → creer → planear → un paso</h2>
+  <div class="flujo paso">
+    <div class="caja">📷 Mirar<small>foto + red en cada pose nueva</small></div><span class="flecha">→</span>
+    <div class="caja">🗺️ Creer<small>anota paredes por votos</small></div><span class="flecha">→</span>
+    <div class="caja">🧭 Planear<small>A* sobre lo que cree</small></div><span class="flecha">→</span>
+    <div class="caja">🚗 Un paso<small>giroscopio + infrarrojos</small></div><span class="flecha">↺</span>
+  </div>
+  <ul style="margin-top:30px">
+    <li class="paso">Lo que no ha visto lo supone <b>abierto</b> (optimista): así va a mirar.</li>
+    <li class="paso">Si se queda sin camino, <b>desconfía</b> de las paredes dudosas y vuelve a planear.</li>
+    <li class="paso">Los sensores corrigen a la red: si la red vio pared y el sensor de adelante no la encontró, la borra.</li>
+  </ul>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">Resultados</div>
+  <h2>Funciona… cuando el carro está donde cree</h2>
+  <div class="cifras">
+    <div class="cifra paso"><b>100 %</b><span>acierto en la celda siguiente (validación)</span></div>
+    <div class="cifra paso"><b>31,1 s</b><span>a la meta sin mapa, y el mapa que armó es idéntico al real</span></div>
+    <div class="cifra paso"><b>59–82 %</b><span>acierto con el carro corrido 1-2 cm</span></div>
+    <div class="cifra paso"><b>0,5–1,5 cm</b><span>lo que se corre en cada giro en el sitio</span></div>
+  </div>
+  <p class="paso" style="margin-top:28px">La red se entrenó con el carro <b>bien parado</b>. Cuando los giros lo corren, la foto muestra otra cosa, la red se equivoca y el agente se pierde. Y la línea bajo la nariz no la ve nadie.</p>
+</section>
+
+<section class="diapo">
+  <div class="etiqueta">Lo que sigue</div>
+  <h2>Qué haríamos con más tiempo</h2>
+  <ul>
+    <li class="paso">Cámara <b>más atrás o más alta</b>, para eliminar el punto ciego.</li>
+    <li class="paso">Fotos con el carro <b>corrido a propósito</b>: que la red aprenda a ver bien aunque no esté centrado.</li>
+    <li class="paso">Que la red también diga <b>cuánto está corrido</b> (regresión) y usarlo para centrarse.</li>
+    <li class="paso"><b>Encoders</b> en las ruedas o un sensor de distancia, para medir el corrimiento.</li>
+  </ul>
+  <p class="suave paso" style="margin-top:24px">Todo el código, los datos y la guía para replicarlo: github.com/dabocanegrac/agente-laberinto</p>
+</section>
+
+<div class="pie"><span>Agente laberinto · la red neuronal</span><span id="contador"></span></div>
+<div class="barra" id="barra"></div>
+
+<script>
+"use strict";
+const diapos = [...document.querySelectorAll(".diapo")];
+let i = Math.max(0, Math.min(diapos.length - 1, +(location.hash.slice(1) || 1) - 1));
+function ir(n) {
+  i = Math.max(0, Math.min(diapos.length - 1, n));
+  diapos.forEach((d, k) => { d.classList.toggle("activa", k === i); d.classList.toggle("antes", k < i); });
+  document.getElementById("contador").textContent = `${i + 1} / ${diapos.length}`;
+  document.getElementById("barra").style.width = `${(100 * (i + 1)) / diapos.length}%`;
+  history.replaceState(null, "", "#" + (i + 1));
+}
+document.addEventListener("keydown", (e) => {
+  if (["ArrowRight", "PageDown", " ", "Enter"].includes(e.key)) { e.preventDefault(); ir(i + 1); }
+  if (["ArrowLeft", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); ir(i - 1); }
+  if (e.key === "Home") ir(0);
+  if (e.key === "End") ir(diapos.length - 1);
+});
+document.addEventListener("click", (e) => { if (!e.target.closest("a")) ir(e.clientX < innerWidth / 3 ? i - 1 : i + 1); });
+ir(i);
+
+// la arquitectura, dibujada
+(function () {
+  const svg = document.getElementById("p-arq"), NS = "http://www.w3.org/2000/svg";
+  const el = (n, a, p = svg) => { const x = document.createElementNS(NS, n); for (const k in a) x.setAttribute(k, a[k]); p.appendChild(x); return x; };
+  const capas = [[40, 128, 96, 1, "foto", "64×48×1"], [250, 80, 60, 8, "conv 3×3", "32×24×8"], [430, 52, 40, 16, "conv 3×3", "16×12×16"], [590, 32, 24, 32, "conv 3×3", "8×6×32"]];
+  const yc = 130;
+  capas.forEach(([x, w, h, n, t, s], k) => {
+    const hojas = Math.min(n, 7);
+    for (let j = hojas - 1; j >= 0; j--) el("rect", { x: x + j * 7, y: yc - h / 2 - j * 7, width: w, height: h, rx: 3, fill: k ? "#5b8def" : "#2b3036", "fill-opacity": k ? 0.15 + 0.1 * j : 1, stroke: "#5b8def", "stroke-opacity": 0.7 });
+    el("text", { x: x + w / 2 + 20, y: 250, fill: "#eef0f3", "font-size": 20, "text-anchor": "middle" }).textContent = t;
+    el("text", { x: x + w / 2 + 20, y: 276, fill: "#9aa3ad", "font-size": 16, "text-anchor": "middle" }).textContent = s;
+    if (k < 3) el("text", { x: (x + w + 7 * Math.min(n, 7) + capas[k + 1][0]) / 2 - 6, y: yc + 9, fill: "#5b8def", "font-size": 26 }).textContent = "→";
+  });
+  ["izq1", "der1", "fondo1", "izq2", "der2", "fondo2"].forEach((s, k) => {
+    const y = 40 + k * 36;
+    el("line", { x1: 700, y1: yc, x2: 840, y2: y, stroke: "#2b3036", "stroke-width": 2 });
+    el("circle", { cx: 852, cy: y, r: 12, fill: k % 3 === 2 ? "#ff7a2f" : "#161a1f", stroke: "#5b8def", "stroke-width": 2 });
+    el("text", { x: 874, y: y + 6, fill: "#eef0f3", "font-size": 18, "font-family": "ui-monospace, Menlo, monospace" }).textContent = s;
+  });
+  el("text", { x: 800, y: 276, fill: "#9aa3ad", "font-size": 16, "text-anchor": "middle" }).textContent = "aplanar → 6 sigmoides";
+})();
+
+// fotos reales del entrenamiento y cifras del modelo (si la página la sirve pc.demo)
+(async function () {
+  const poses = [[0, 0, "E"], [1, 2, "S"], [2, 1, "N"], [3, 0, "E"], [0, 2, "S"], [2, 2, "O"]];
+  const gal = document.getElementById("p-galeria");
+  for (const [f, c, o] of poses) {
+    try {
+      const r = await fetch(`/api/foto?f=${f}&c=${c}&o=${o}`);
+      if (!r.ok) continue;
+      const j = await r.json();
+      const fig = document.createElement("figure"), cv = document.createElement("canvas");
+      cv.width = 64; cv.height = 48;
+      const ctx = cv.getContext("2d"), img = ctx.createImageData(64, 48);
+      const px = []; let lo = 255, hi = 0;
+      for (let k = 0; k < 3072; k++) { const v = parseInt(j.hex.substr(2 * k, 2), 16); px.push(v); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      px.forEach((v, k) => { const g = hi > lo ? Math.round((255 * (v - lo)) / (hi - lo)) : v; img.data.set([g, g, g, 255], 4 * k); });
+      ctx.putImageData(img, 0, 0);
+      fig.appendChild(cv);
+      const cap = document.createElement("figcaption");
+      cap.textContent = `(${f},${c}) mirando ${o}`;
+      fig.appendChild(cap);
+      gal.appendChild(fig);
+    } catch (_) {}
+  }
+  try {
+    const m = await (await fetch("/api/modelo")).json();
+    if (m.bytes) document.getElementById("p-kb").textContent = (m.bytes / 1024).toFixed(1) + " KB";
+    const n = m.nota.match(/^(\d+) fotos/);
+    if (n) document.getElementById("p-fotos").textContent = n[1];
+    if (m.acierto.length) {
+      const sig = Math.min(...m.acierto.slice(0, 3)), lej = Math.min(...m.acierto.slice(3));
+      document.getElementById("p-acierto").textContent = `${Math.round(sig * 100)} % en la celda siguiente, ≥ ${Math.round(lej * 100)} % en la de 2 adelante`;
+    }
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>
