@@ -1,22 +1,27 @@
-// Cámara del agente (ESP32-CAM AI-Thinker + OV2640). Va en un mástil, inclinada hacia adelante, y mira la
-// celda SIGUIENTE: su pared izquierda, su pared derecha y la línea del fondo. Así el carro conoce las
-// paredes de una celda antes de entrar a ella.
-// Solo mide con el carro quieto en el centro de una celda: las líneas caen siempre en los mismos píxeles
-// (aunque la imagen esté en perspectiva), así que bastan rectángulos fijos.
+// Cámara del agente (ESP32-CAM AI-Thinker + OV2640). Va en un mástil, inclinada hacia adelante lo más que da, y
+// mira las 2 celdas de adelante (la línea de enfrente de su propia celda queda bajo la nariz del carro: no la ve).
+// Lo que usa el carro es IMG? (la foto de 64x48 para la red neuronal del S3, ver docs/FASE2_CAMARA.md).
+// PAREDES? es el método anterior, sin red: rectángulos fijos (ROI) con el carro quieto en el centro de la celda.
 //
 // UART con el ESP32-S3 (115200). El S3 manda "PAREDES?" y la cámara responde:
 //   PAREDES <izq> <der> <fondo>  # izq=<%> der=<%> fondo=<%> umbral=<%>     (1 = pared)
 // El mismo comando funciona por el USB del MB, para probar.
+// Para la red neuronal (corre en el S3, con ESP-NN): el S3 manda "IMG?" y la cámara responde
+//   IMG 64 48\n + 3072 bytes (grises, 64x48: promedio de bloques de 5x5 de la foto QVGA) + \n
+// http://<ip>/mini devuelve la misma imagen como PGM (para juntar las fotos de entrenamiento).
 //
-// Calibración por Wi-Fi: se conecta a la red agente-laberinto con IP fija 192.168.4.50.
+// Wi-Fi: se une a la red del carro agente-laberinto con IP fija 192.168.4.50 (ver atenderRed). Si no la
+// encuentra, prende su red propia agente-cam (clave laberinto2026) en 192.168.5.1. Comandos por el USB o el UART:
+//   RED               estado e IP; RED CONECTAR vuelve a buscar el carro; RED BORRAR olvida el hotspot
+//   RED_SSID <nombre> / RED_CLAVE <clave>   hotspot de respaldo (en Preferences, no en el código: el repo es público)
+// Con la red del carro las direcciones son:
 //   http://192.168.4.50/                             visor en vivo: video, ROI arrastrables, umbral, flash
 //   http://192.168.4.50:81/stream                    video MJPEG (un visor a la vez)
 //   http://192.168.4.50/estado                       JSON con ROI, % oscuro, pared/libre, fps
 //   http://192.168.4.50/foto                         foto en grises con las 4 ROI dibujadas
 //   http://192.168.4.50/medir                        lo mismo que PAREDES?
 //   http://192.168.4.50/roi?i=0&x=20&y=40&w=60&h=120 mueve la ROI i (0 izq, 1 der, 2 fondo); se guarda
-// Sin el carro: si en 10 s no encuentra agente-laberinto, crea su propia red "agente-cam" (clave
-// laberinto2026) y el visor queda en http://192.168.4.1/. Para volver a buscar el carro, reiniciarla.
+// En agente-cam, lo mismo en 192.168.5.1.
 // OTA: después de la primera subida por el MB, se sube por Wi-Fi (puerto de red "agente-cam", clave laberinto2026).
 //   http://192.168.4.50/umbral?v=25                  % de píxeles oscuros para decir "pared"; se guarda
 //
@@ -39,6 +44,8 @@ const char* WIFI_PASS = "laberinto2026";
 const IPAddress IP_CAM(192, 168, 4, 50), GATEWAY(192, 168, 4, 1), MASCARA(255, 255, 255, 0);
 const int PIN_RX_S3 = 13, PIN_TX_S3 = 14;   // no usar 16/17: son de la PSRAM en esta placa
 const int PIN_FLASH = 4;                    // LED blanco grande
+char redSsid[33] = "";
+char redClave[65] = "";
 
 struct Roi {
   int x, y, w, h;
@@ -111,6 +118,38 @@ void medir(camera_fb_t* fb, int pct[N_ROI]) {
     }
     pct[r] = total ? oscuros * 100 / total : 0;
   }
+}
+
+// La foto QVGA (320x240) reducida a 64x48 promediando bloques de 5x5: la entrada de la red neuronal.
+const int MINI_W = 64, MINI_H = 48;
+bool mini(uint8_t* out) {
+  camera_fb_t* fb = hayCamara ? foto() : nullptr;
+  if (!fb) return false;
+  int w = fb->width;
+  for (int y = 0; y < MINI_H; y++)
+    for (int x = 0; x < MINI_W; x++) {
+      int suma = 0;
+      for (int dy = 0; dy < 5; dy++)
+        for (int dx = 0; dx < 5; dx++) suma += fb->buf[(y * 5 + dy) * w + x * 5 + dx];
+      out[y * MINI_W + x] = suma / 25;
+    }
+  esp_camera_fb_return(fb);
+  return true;
+}
+
+void webMini() {
+  static uint8_t img[MINI_W * MINI_H];
+  if (!mini(img)) {
+    web.send(500, "text/plain", "ERR camara");
+    return;
+  }
+  char cab[24];
+  int n = snprintf(cab, sizeof(cab), "P5\n%d %d\n255\n", MINI_W, MINI_H);
+  web.sendHeader("Cache-Control", "no-store");
+  web.setContentLength(n + sizeof(img));
+  web.send(200, "image/x-portable-graymap", "");
+  web.sendContent(cab, n);
+  web.sendContent((const char*)img, sizeof(img));
 }
 
 String respuesta() {
@@ -200,7 +239,8 @@ void webEstado() {
     }
   }
   String j = String("{\"camara\":") + (ok ? "true" : "false") + ",\"umbral\":" + umbral + ",\"fps\":" + String(fps, 1) +
-             ",\"rssi\":" + (WiFi.getMode() == WIFI_AP ? 0 : WiFi.RSSI()) + ",\"flash\":" + (digitalRead(PIN_FLASH) ? "true" : "false") + ",\"rois\":[";
+             ",\"rssi\":" + (WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0) + ",\"red\":\"" + nombreRed() +
+             "\",\"ip\":\"" + ipActual() + "\",\"flash\":" + (digitalRead(PIN_FLASH) ? "true" : "false") + ",\"rois\":[";
   for (int r = 0; r < N_ROI; r++) {
     const Roi& q = rois[r];
     j += String(r ? "," : "") + "{\"n\":\"" + NOMBRE_ROI[r] + "\",\"x\":" + q.x + ",\"y\":" + q.y + ",\"w\":" + q.w +
@@ -258,16 +298,149 @@ void iniciarVideo() {
   httpd_register_uri_handler(h, &u);
 }
 
-// Lee líneas de un puerto y contesta PAREDES? por el mismo.
+// ---------- Wi-Fi: la red del carro; la propia solo si no la hay ----------
+// 1. agente-laberinto (la red del carro) con IP fija 192.168.4.50. Es la normal.
+// 2. Si no está y hay un hotspot guardado (RED_SSID / RED_CLAVE), el hotspot por DHCP.
+// 3. Si tampoco, prende su red propia agente-cam en 192.168.5.1 (OTRO rango: si fuera 192.168.4.x como la del
+//    carro, la cámara no sabría por cuál contestar) y cada minuto vuelve a buscar el carro.
+// La red propia se apaga apenas se conecta a otra, para no tener dos redes a la vez.
+const unsigned long T_BUSCAR_RED = 20000, T_REINTENTO = 60000;
+const IPAddress IP_PROPIA(192, 168, 5, 1), MASCARA_PROPIA(255, 255, 255, 0);
+enum { SIN_RED, BUSCA_CARRO, BUSCA_HOTSPOT, EN_CARRO, EN_HOTSPOT } estadoRed = SIN_RED;
+unsigned long tBuscarRed = 0;
+bool redPropia = false;
+
+void prenderPropia(bool si) {
+  if (si == redPropia) return;
+  redPropia = si;
+  if (si) {
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAPConfig(IP_PROPIA, IP_PROPIA, MASCARA_PROPIA);
+    WiFi.softAP("agente-cam", WIFI_PASS);
+  } else {
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+  }
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
+}
+
+void buscarCarro() {
+  WiFi.disconnect(false, false);
+  WiFi.config(IP_CAM, GATEWAY, MASCARA);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  estadoRed = BUSCA_CARRO;
+  tBuscarRed = millis();
+}
+
+void buscarHotspot() {
+  WiFi.disconnect(false, false);
+  WiFi.config(INADDR_NONE, INADDR_NONE, INADDR_NONE);   // DHCP en el hotspot
+  WiFi.begin(redSsid, redClave);
+  estadoRed = BUSCA_HOTSPOT;
+  tBuscarRed = millis();
+}
+
+void conectarRed() { buscarCarro(); }
+
+const char* nombreRed() {
+  return estadoRed == EN_HOTSPOT ? redSsid : estadoRed == EN_CARRO ? WIFI_SSID : redPropia ? "agente-cam" : "(buscando)";
+}
+
+String ipActual() {
+  return WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : redPropia ? WiFi.softAPIP().toString() : String("-");
+}
+
+void atenderRed() {
+  bool conectada = WiFi.status() == WL_CONNECTED;
+  bool buscando = estadoRed == BUSCA_CARRO || estadoRed == BUSCA_HOTSPOT;
+  if (conectada && buscando) {
+    estadoRed = estadoRed == BUSCA_HOTSPOT ? EN_HOTSPOT : EN_CARRO;
+    prenderPropia(false);
+    Serial.printf("# conectada a %s: visor en http://%s/\n", nombreRed(), WiFi.localIP().toString().c_str());
+  } else if (!conectada && (estadoRed == EN_CARRO || estadoRed == EN_HOTSPOT)) {
+    Serial.printf("# se perdió %s: la busco de nuevo\n", nombreRed());
+    estadoRed = estadoRed == EN_HOTSPOT ? BUSCA_HOTSPOT : BUSCA_CARRO;   // autoReconnect la busca
+    tBuscarRed = millis();
+  } else if (buscando && millis() - tBuscarRed > T_BUSCAR_RED) {
+    if (estadoRed == BUSCA_CARRO && redSsid[0]) {
+      Serial.printf("# no encontré %s: pruebo el hotspot %s\n", WIFI_SSID, redSsid);
+      buscarHotspot();
+    } else {
+      WiFi.disconnect(false, false);
+      estadoRed = SIN_RED;
+      tBuscarRed = millis();
+      prenderPropia(true);
+      Serial.printf("# no encontré %s: red propia agente-cam, visor en http://%s/ (reintenta cada minuto)\n", WIFI_SSID,
+                    WiFi.softAPIP().toString().c_str());
+    }
+  } else if (estadoRed == SIN_RED && millis() - tBuscarRed > T_REINTENTO && WiFi.softAPgetStationNum() == 0) {
+    buscarCarro();   // nadie usa la red propia: ver si ya prendieron el carro
+  }
+}
+
+void imprimirRed(Stream& s) {
+  s.printf("OK red=%s ip=%s hotspot_guardado=%s propia=%s\n", nombreRed(), ipActual().c_str(),
+           redSsid[0] ? redSsid : "(ninguno)", redPropia ? "prendida 192.168.5.1" : "apagada");
+}
+
+// El resto de la línea después del comando (el nombre del hotspot puede tener espacios).
+String resto(const String& linea) {
+  int i = linea.indexOf(' ');
+  if (i < 0) return "";
+  String r = linea.substring(i + 1);
+  r.trim();
+  return r;
+}
+
+void comando(Stream& s, const String& linea) {
+  String cmd = linea;
+  int esp = cmd.indexOf(' ');
+  if (esp >= 0) cmd = cmd.substring(0, esp);
+  cmd.toUpperCase();
+  String arg = resto(linea);
+  if (cmd == "PAREDES?") {
+    s.println(respuesta());
+  } else if (cmd == "IMG?") {
+    static uint8_t img[MINI_W * MINI_H];
+    if (!mini(img)) {
+      s.println("ERR camara sin foto");
+    } else {
+      s.printf("IMG %d %d\n", MINI_W, MINI_H);
+      s.write(img, sizeof(img));
+      s.print("\n");
+    }
+  } else if (cmd == "RED_SSID" || cmd == "RED_CLAVE") {
+    bool esSsid = cmd == "RED_SSID";
+    strlcpy(esSsid ? redSsid : redClave, arg.c_str(), esSsid ? sizeof(redSsid) : sizeof(redClave));
+    prefs.putString(esSsid ? "red_ssid" : "red_clave", esSsid ? redSsid : redClave);
+    s.printf("OK %s guardado (RED CONECTAR para conectarse)\n", esSsid ? "nombre" : "clave");
+  } else if (cmd == "RED") {
+    if (arg.equalsIgnoreCase("CONECTAR")) {
+      conectarRed();
+      s.println("OK busco la red del carro (RED para ver la IP)");
+    } else if (arg.equalsIgnoreCase("BORRAR")) {
+      redSsid[0] = redClave[0] = '\0';
+      prefs.remove("red_ssid");
+      prefs.remove("red_clave");
+      conectarRed();
+      s.println("OK hotspot borrado");
+    } else {
+      imprimirRed(s);
+    }
+  } else if (linea.length()) {
+    s.println("ERR comando desconocido (PAREDES?, IMG?, RED, RED_SSID, RED_CLAVE)");
+  }
+}
+
+// Lee líneas de un puerto y contesta por el mismo.
 void atender(Stream& s, String& linea) {
   while (s.available()) {
     char c = s.read();
     if (c == '\n') {
       linea.trim();
-      if (linea.equalsIgnoreCase("PAREDES?")) s.println(respuesta());
-      else if (linea.length()) s.println("ERR comando desconocido (solo PAREDES?)");
+      comando(s, linea);
       linea = "";
-    } else if (linea.length() < 32) {
+    } else if (linea.length() < 120) {
       linea += c;
     }
   }
@@ -290,10 +463,13 @@ void setup() {
     Serial.printf("# sensor PID=0x%02X (0x26 = OV2640)\n", sen->id.PID);
   }
 
+  strlcpy(redSsid, prefs.getString("red_ssid", "").c_str(), sizeof(redSsid));
+  strlcpy(redClave, prefs.getString("red_clave", "").c_str(), sizeof(redClave));
   WiFi.mode(WIFI_STA);
-  WiFi.config(IP_CAM, GATEWAY, MASCARA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);   // sin ahorro de energía: con él responde con 0.5 s de retraso y se pierde ARP en el hotspot
   WiFi.setTxPower(WIFI_POWER_8_5dBm);   // picos de corriente más bajos
+  conectarRed();
 
   web.on("/", []() { web.send_P(200, "text/html", PAGINA_VISOR); });
   web.on("/estado", webEstado);
@@ -302,6 +478,7 @@ void setup() {
     web.send(200, "text/plain", digitalRead(PIN_FLASH) ? "OK flash on" : "OK flash off");
   });
   web.on("/foto", webFoto);
+  web.on("/mini", webMini);
   web.on("/medir", []() { web.send(200, "text/plain", respuesta()); });
   web.on("/roi", webRoi);
   web.on("/umbral", webUmbral);
@@ -309,31 +486,16 @@ void setup() {
   if (hayCamara) iniciarVideo();
 
   ArduinoOTA.setHostname("agente-cam");
-  ArduinoOTA.setPassword("laberinto2026");   // begin() en el loop, cuando ya hay Wi-Fi
-  Serial.println("# lista. Visor en http://192.168.4.50/ (conectado a agente-laberinto)");
+  ArduinoOTA.setPassword("laberinto2026");
+  ArduinoOTA.begin();
+  Serial.printf("# lista. Buscando %s (192.168.4.50); si no está, red propia agente-cam en 192.168.5.1\n", WIFI_SSID);
 }
 
 String lineaS3, lineaUsb;
 
-bool otaListo = false;
-
 void loop() {
-  if (!otaListo && WiFi.status() == WL_CONNECTED) {
-    ArduinoOTA.begin();
-    otaListo = true;
-    Serial.println("# Wi-Fi conectado: OTA listo (agente-cam / 192.168.4.50)");
-  }
-  if (!otaListo && millis() > 10000) {   // no está la red del carro: red propia
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_AP);
-    WiFi.softAP("agente-cam", WIFI_PASS);
-    WiFi.setTxPower(WIFI_POWER_8_5dBm);
-    ArduinoOTA.begin();
-    otaListo = true;
-    Serial.printf("# no encontré %s: red propia agente-cam (clave %s), visor en http://%s/\n", WIFI_SSID, WIFI_PASS,
-                  WiFi.softAPIP().toString().c_str());
-  }
-  if (otaListo) ArduinoOTA.handle();
+  atenderRed();
+  ArduinoOTA.handle();
   static uint32_t tFps = 0, framesAntes = 0;
   if (millis() - tFps >= 1000) {
     uint32_t f = framesVideo;

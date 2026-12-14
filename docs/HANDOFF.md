@@ -1,3 +1,42 @@
+# Fase 2: cámara + red neuronal · 14 de diciembre de 2026
+
+Rama `fase2/camara-red`. El `GO` con mapa sigue igual de confiable; todo lo nuevo es aparte.
+
+**Calibración con la cámara montada (el peso cambió el avance):** 1 celda = 21 cm y 2 = 44 cm con `t_celda=301`,
+`t_arranque=65` (parámetro nuevo: ms que se suman una vez por avance) y `t_freno=250`, `pausa=300` (con 80 ms de
+freno seguía rodando). Guardado con `SAVE`. Ruta A con `GO`: META en 19,0 s, paredes 7/7, 1 pulso.
+
+**Redes:** todo en la red del carro `agente-laberinto`. Cámara en 192.168.4.50 (fija); su red propia `agente-cam`
+solo si no encuentra la del carro, ahora en 192.168.5.1 (antes 192.168.4.1 = mismo rango que la del carro: la
+cámara contestaba por la red equivocada y no se podía subir por OTA). El hotspot del celular aislaba a los
+equipos: no usarlo. El Mac se cambia solo al Wi-Fi de la casa cuando se apaga el carro: volver a
+`networksetup -setairportnetwork en0 agente-laberinto laberinto2026`. `python -m pc.camara` encuentra la cámara.
+
+**Red neuronal en el S3** (TFLite Micro + ESP-NN, `src/vision/`): la cámara manda la foto 64x48 por UART
+(GPIO14→11, 13←12, `IMG?`, ~0,3 s) y el S3 la corre en ~12 ms. 6 salidas: izq/der/fondo de la celda siguiente
+y de la de 2 adelante (la línea de enfrente de la propia celda queda debajo del carro: no se ve). Datos:
+`python -m pc.red.juntar <mapa>` (el carro recorre el laberinto con `RECORRER`, igual que el GO, y saca foto en
+cada parada; etiquetas del mapa) → `datos/camara/` (220 fotos de prueba_4x4 y prueba_4x4_u). Entrenar:
+`python -m pc.red.entrenar` → `src/vision/modelo.h`. Acierto en validación: celda siguiente 100 %, 2 adelante
+83–100 % (las salidas < 85 % no se usan). Comandos: `CAM`, `MODELO`, `IMG`.
+
+**`EXPLORAR`** (sin conocer las paredes: tamaño, salida y meta del mapa guardado): en cada pose nueva mira con la
+cámara, anota (votos pared/libre), planea con A* (costo de giro 2) y da un paso. `CREENCIA` imprime el mapa que
+armó. Resultado: 1 de 10 corridas a la meta con el mapa idéntico al real (31,1 s); las demás fallan **cuando el
+carro se corre al girar en el sitio** (4 giros R: 1 cm der + 2 atrás; 4 L: 6 izq + 2 adelante; `giro_comp` no lo
+arregla, queda en 0). Probamos re-centrarse y tantear la línea de enfrente con los laterales (`CENTRAR`,
+`t_centrar`): centra bien contra una pared, pero en las corridas no mejoró; quedó apagado (`t_centrar=0`,
+guardado). Tabla de corridas y qué haríamos distinto: [FASE2_CAMARA.md](FASE2_CAMARA.md), sección 7.
+
+**Demo:** `python -m pc.demo` tiene dos modos (Mapa conocido / Exploración con cámara). La exploración muestra la
+foto que vio la red, sus 6 salidas, el mapa que arma y el plan; cada corrida se guarda en
+`resultados/exploracion/` y se puede repetir sin el carro (`2026-12-14_meta_31s` = la corrida perfecta).
+
+**Estado del carro al cerrar (14/12, madrugada):** firmware de esta rama, modelo de 220 fotos, mapa
+`prueba_4x4` cargado, parámetros guardados (`t_celda=301`, `t_arranque=65`, `t_freno=250`, `pausa=300`,
+`t_centrar=0`). Pendiente: el informe (`docs/informe`) todavía describe el L298N y no la fase 2; cargar la
+batería antes de la demo; el carro aún tiene guardado un hotspot de prueba (`RED BORRAR` si molesta).
+
 # Retomar el carro · 13 de diciembre de 2026
 
 Rama `hardware/drv8833`. Objetivo para el lunes 14: recuperar primero la navegación con el DRV, luego integrar la cámara para detectar las líneas negras del laberinto. El historial de octubre al final describe el montaje anterior.

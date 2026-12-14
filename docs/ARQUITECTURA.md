@@ -1,7 +1,9 @@
 # Arquitectura
 
-Agente que resuelve un laberinto conocido: **percibir → planear → actuar**, todo dentro del carro.
-El PC solo le manda el mapa; el carro calcula la ruta a bordo y la ejecuta.
+Agente que resuelve un laberinto: **percibir → planear → actuar**, todo dentro del carro.
+- **Fase 1, mapa conocido (`GO`):** el PC solo le manda el mapa; el carro calcula la ruta a bordo y la ejecuta.
+- **Fase 2, exploración (`EXPLORAR`):** el carro solo sabe el tamaño, la salida y la meta; descubre las paredes
+  con una cámara y una red neuronal que corre en el S3, y replanea en cada paso. Ver [FASE2_CAMARA.md](FASE2_CAMARA.md).
 
 Objetivos del diseño:
 
@@ -15,6 +17,9 @@ Objetivos del diseño:
   maps/*.txt ──► enviar.py ──Wi-Fi──►  COMANDOS     (MAPA ... FIN, PLAN, GO, SET ...)
   (Python: referencia,                     │  mapa
    simulador, comparación)                 ▼
+  ESP32-CAM ──UART (foto 64x48)──►    VISIÓN       (red neuronal int8, TFLite Micro + ESP-NN; solo en EXPLORAR)
+                                           │  paredes vistas → mapa creído (CREENCIA)
+                                           ▼
                                        PLANIFICADOR (BFS o A* a bordo; misma ruta que Python)
                                            │  ruta: "F F L F R"
                                            ▼
@@ -138,18 +143,25 @@ arduino/agente/
     │   ├── busqueda.h          # Ruta, estados y acciones F/L/R compartidos por los planificadores
     │   ├── bfs.h/.cpp          # BFS sobre (fila, col, orientación), arreglos estáticos
     │   └── astar.h/.cpp        # A* con la misma heurística y desempate que astar.py (~60 KB estáticos)
-    └── imu/
-        └── mpu6050.h/.cpp      # giroscopio por I2C, sin librerías: integra el rumbo (eje Z)
+    ├── imu/
+    │   └── mpu6050.h/.cpp      # giroscopio por I2C, sin librerías: integra el rumbo (eje Z)
+    └── vision/
+        ├── red.h/.cpp          # TFLite Micro: carga el modelo, preprocesa la foto e infiere (6 salidas)
+        └── modelo.h            # modelo int8 (~21 KB) generado por python -m pc.red.entrenar
 ```
 
-El ejecutor es una máquina de estados sin `delay()` (STOP y OTA siguen funcionando mientras se mueve): `AVANZAR → BUSCAR_LINEA → ALINEAR`, `GIRAR → PULSO`, con `PAUSA` entre movimientos.
+La cámara tiene su propio firmware (`arduino/camara/camara.ino`, placa "AI Thinker ESP32-CAM").
+
+El ejecutor es una máquina de estados sin `delay()` (STOP y OTA siguen funcionando mientras se mueve): `AVANZAR → BUSCAR_LINEA → ALINEAR`, `GIRAR → PULSO`, con `PAUSA` entre movimientos. En `EXPLORAR`, después de cada movimiento el ejecutor no sigue una ruta fija: le pide la siguiente acción a `siguienteExploracion()` (mirar, anotar, replanear, un paso). Las fases `RETROCEDER`, `CENTRAR_*` y `SONDEAR*` son del modo experimental con los sensores laterales (`t_centrar` > 0).
 
 ### 4.1 Pines
 
 | Función | GPIO |
 |---|---|
-| ENA / IN1 / IN2 (motor A = llanta derecha) | 7 / 15 / 16 |
-| ENB / IN3 / IN4 (motor B = llanta izquierda) | 8 / 17 / 18 |
+| DRV8833 AIN1 / AIN2 (motor A = llanta derecha) | 15 / 16 (con el L298N: ENA en 7) |
+| DRV8833 BIN1 / BIN2 (motor B = llanta izquierda) | 17 / 18 (con el L298N: ENB en 8) |
+| ESP32-CAM: su GPIO14 (TX) → / su GPIO13 (RX) ← | 11 / 12 (UART1 a 115200) |
+| Voltaje del pack (divisor) | 1 |
 | Sensor izq / centro / der | 4 / 5 / 6 (ADC1), alimentados a 3.3V |
 | Giroscopio MPU6050 SDA / SCL | 9 / 10 (I2C a 400 kHz, dirección 0x68) |
 | LED de estado | 48 (RGB, WS2812; requiere el puente `RGB` soldado) |
@@ -197,7 +209,12 @@ Texto, una línea por comando, por `Serial` (115200) o por TCP en `192.168.4.1:2
 | `IMU` / `IMU ON` / `IMU OFF` / `IMU CAL` / `IMU DIAG` | rumbo del giroscopio / continuo / recalibrar el sesgo (carro quieto) / diagnóstico del MPU | ✅ probado |
 | `BAT` / `BAT CAL <voltios>` | voltaje del pack y factor de compensación / calibrar `bat_k` con el multímetro | ✅ calibrado el 13/12 (`bat_k=3435`) |
 | `MOTOR DER\|IZQ <pwm> [ms]` | mueve una sola rueda (para comprobar lados y sentidos) | ✅ probado el 13/12 |
-| `RED_SSID <nombre>` / `RED_CLAVE <clave>` / `RED [CONECTAR\|BORRAR]` | hotspot al que se conecta además de su red propia (en Preferences) / estado e IP | ✅ probado con un S24 |
+| `RED_SSID <nombre>` / `RED_CLAVE <clave>` / `RED [CONECTAR\|BORRAR]` | hotspot al que se conecta además de su red propia (en Preferences) / estado e IP | ✅ probado con un S24 (pero el hotspot aísla a la cámara: no se usa) |
+| `CAM` / `IMG` / `MODELO` | foto + inferencia de la red (y la foto en hex) / solo la foto / estado del modelo | ✅ 14/12: foto ~300 ms, red ~12 ms |
+| `EXPLORAR [filas cols fila col ori meta_f meta_c]` | explora sin conocer las paredes (sin argumentos: tamaño, salida y meta del mapa guardado). Timeout 300 s | ⚠️ 1 de 10 a la meta con el mapa perfecto ([FASE2_CAMARA.md](FASE2_CAMARA.md)) |
+| `CREENCIA` | el mapa que armó explorando, con `?` en los lados sin ver | ✅ |
+| `RECORRER <pausa_ms> F R L …` | movimientos dados con el ejecutor del `GO`, avisando `# QUIETO f c O` en cada parada (para juntar fotos) | ✅ |
+| `CENTRAR` | se centra contra la pared de enfrente con los laterales (experimental) | ✅ probado una vez |
 
 Durante el `GO`, después de cada movimiento el log muestra `# rumbo=<grados> objetivo=<grados> pulsos=<n>`.
 

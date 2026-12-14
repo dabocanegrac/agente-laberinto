@@ -1,4 +1,5 @@
-"""Interfaz web para la demo: mapa, algoritmos, carro en vivo, telemetría y control manual.
+"""Interfaz web para la demo: mapa conocido (algoritmos, GO, telemetría, control) y exploración con cámara
+(lo que ve la red neuronal, el mapa que va armando, y repeticiones de corridas guardadas).
 
     python -m pc.demo                       # abre http://localhost:8000 en el navegador
     python -m pc.demo --ip 10.55.105.33     # sin buscar el carro
@@ -33,6 +34,10 @@ from pc.planners import REGISTRO, ejecutar
 RAIZ = Path(__file__).resolve().parent.parent
 CARPETA_MAPAS = RAIZ / "maps"
 PAGINA = Path(__file__).resolve().parent / "demo" / "index.html"
+SCRIPT_EXPLORAR = Path(__file__).resolve().parent / "demo" / "explorar.js"
+CARPETA_REPETICIONES = RAIZ / "resultados" / "exploracion"   # logs de EXPLORAR que la página puede repetir
+CARPETA_FOTOS = RAIZ / "datos" / "camara"                     # fotos de entrenamiento (etiquetas.csv)
+MODELO_H = RAIZ / "arduino" / "agente" / "src" / "vision" / "modelo.h"
 PUERTO_DEFECTO = 8000
 MAX_INTENTOS_PUERTO = 100
 
@@ -71,12 +76,35 @@ class Carro:
         self.lock = threading.Lock()
         self.clientes: list[queue.Queue] = []
         self.historial = deque(maxlen=400)   # para el navegador que se conecta tarde
+        self.grabacion = None                # líneas de la corrida de EXPLORAR en curso (se guardan para repetirla)
+        self.fin_grabacion = 0.0
+        self.archivo_grabacion = None
 
     def publicar(self, evento):
         if evento["tipo"] == "linea":
             self.historial.append(evento)
         for q in list(self.clientes):
             q.put(evento)
+
+    def grabar(self, texto):
+        """Guarda cada corrida de EXPLORAR en resultados/exploracion/ (con fotos) para repetirla en la página."""
+        if texto.startswith("OK EXPLORAR"):
+            self.grabacion, self.fin_grabacion = [], 0.0
+            self.archivo_grabacion = CARPETA_REPETICIONES / time.strftime("%Y-%m-%d_%H%M%S_vivo.log")
+        if self.grabacion is None:
+            return
+        if self.fin_grabacion and time.time() - self.fin_grabacion > 5:
+            self.grabacion = None   # después del final solo se agregan unos segundos (el CREENCIA)
+            return
+        self.grabacion.append(texto)
+        if texto.startswith("OK META explorando") or texto.startswith("ERR") or texto == "OK stop":
+            self.fin_grabacion = self.fin_grabacion or time.time()
+        if self.fin_grabacion:
+            resultado = "llegó a la meta" if any(l.startswith("OK META") for l in self.grabacion) else "no llegó"
+            CARPETA_REPETICIONES.mkdir(parents=True, exist_ok=True)
+            self.archivo_grabacion.write_text(
+                f"## Corrida en vivo de EXPLORAR ({time.strftime('%d/%m/%Y %H:%M')}): {resultado}.\n"
+                + "\n".join(self.grabacion) + "\n", encoding="utf-8")
 
     def estado(self):
         return {"tipo": "estado", "conectado": self.sock is not None, "ip": self.ip_actual}
@@ -109,6 +137,7 @@ class Carro:
                     texto = crudo.decode(errors="replace").strip()
                     if texto:
                         self.publicar({"tipo": "linea", "texto": texto, "t": time.time()})
+                        self.grabar(texto)
             except OSError:
                 pass
             with self.lock:
@@ -151,6 +180,47 @@ def describir_mapa(relativa, costo_giro):
     }
 
 
+def listar_repeticiones():
+    return sorted(p.stem for p in CARPETA_REPETICIONES.glob("*.log")) if CARPETA_REPETICIONES.is_dir() else []
+
+
+def leer_repeticion(nombre):
+    p = (CARPETA_REPETICIONES / f"{nombre}.log").resolve()
+    if p.parent != CARPETA_REPETICIONES.resolve() or not p.is_file():
+        raise ValueError("no existe esa repetición")
+    lineas = p.read_text(encoding="utf-8").splitlines()
+    return {"nombre": nombre, "nota": " ".join(l[3:] for l in lineas if l.startswith("## ")),
+            "lineas": [l for l in lineas if l.strip() and not l.startswith("## ")]}
+
+
+def foto_de_pose(fila, col, ori):
+    """Una foto de entrenamiento tomada en esa pose, en hex como la línea IMG del carro (o None)."""
+    import csv
+    etiquetas = CARPETA_FOTOS / "etiquetas.csv"
+    if not etiquetas.is_file():
+        return None
+    with open(etiquetas, newline="") as f:
+        for r in csv.DictReader(f):
+            if (int(r["fila"]), int(r["col"]), r["ori"]) == (fila, col, ori):
+                datos = (CARPETA_FOTOS / r["archivo"]).read_bytes()
+                ancho, alto = 64, 48   # PGM P5 de pc.red.juntar: cabecera de texto y luego los píxeles
+                return {"ancho": ancho, "alto": alto, "hex": datos[-ancho * alto:].hex(), "archivo": r["archivo"]}
+    return None
+
+
+def info_modelo():
+    import re
+    texto = MODELO_H.read_text(encoding="utf-8") if MODELO_H.is_file() else ""
+    nota = re.search(r'MODELO_NOTA\[\] = "([^"]*)"', texto)
+    acierto = re.search(r"MODELO_ACIERTO\[\] = \{([^}]*)\}", texto)
+    largo = re.search(r"MODELO_LEN = (\d+)", texto)
+    return {
+        "nota": nota.group(1) if nota else "",
+        "acierto": [float(x.strip().rstrip("f")) for x in acierto.group(1).split(",")] if acierto else [],
+        "bytes": int(largo.group(1)) if largo else 0,
+    }
+
+
 def manejador(carro):
     class Manejador(BaseHTTPRequestHandler):
         def log_message(self, *args):   # sin una línea por cada petición en la terminal
@@ -171,6 +241,17 @@ def manejador(carro):
             try:
                 if url.path == "/":
                     self.responder(200, PAGINA.read_bytes(), "text/html; charset=utf-8")
+                elif url.path == "/explorar.js":
+                    self.responder(200, SCRIPT_EXPLORAR.read_bytes(), "text/javascript; charset=utf-8")
+                elif url.path == "/api/repeticiones":
+                    self.responder(200, listar_repeticiones())
+                elif url.path == "/api/repeticion":
+                    self.responder(200, leer_repeticion(q["nombre"][0]))
+                elif url.path == "/api/foto":
+                    foto = foto_de_pose(int(q["f"][0]), int(q["c"][0]), q["o"][0])
+                    self.responder(200 if foto else 404, foto or {"error": "no hay foto de esa pose"})
+                elif url.path == "/api/modelo":
+                    self.responder(200, info_modelo())
                 elif url.path == "/api/mapas":
                     self.responder(200, listar_mapas())
                 elif url.path == "/api/mapa":
