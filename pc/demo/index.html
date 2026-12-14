@@ -101,12 +101,62 @@ tr.alg.sel td { background: color-mix(in srgb, var(--acento) 12%, transparent); 
 .toast { padding: 12px 14px; border-radius: 10px; color: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.2); font-size: 14px; animation: entra .25s ease-out; }
 .toast.ok { background: #2b8a3e; } .toast.err { background: #c2255c; } .toast.info { background: #364fc7; }
 @keyframes entra { from { transform: translateY(10px); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { #carro { transition: none !important; } .toast { animation: none; } }
+/* modos: mapa conocido / exploración con cámara */
+.modos { display: inline-flex; background: var(--fondo); border: 1px solid var(--borde); border-radius: 10px; padding: 3px; gap: 3px; }
+.modos button { border: 0; background: none; padding: 6px 14px; border-radius: 7px; color: var(--suave); }
+.modos button.activo { background: var(--panel); color: var(--texto); box-shadow: var(--sombra); font-weight: 600; }
+.modo[hidden] { display: none; }
+main.explorar { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.ex-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+#ex-lienzo { width: 100%; height: auto; display: block; max-height: 62vh; margin: 4px auto 10px; }
+#ex-lienzo.celebra .ex-meta { animation: brillo .5s ease-in-out 5 alternate; }
+@keyframes brillo { to { stroke-width: 12; } }
+#ex-carro { transition: transform .8s ease-in-out; }
+.ex-vision-cono path { fill: var(--acento); opacity: .08; }
+.ex-nueva { animation: aparece .9s ease-out; }
+@keyframes aparece { from { stroke-width: 22; opacity: 0; } }
+.ex-hormigas { animation: hormigas 1s linear infinite; }
+@keyframes hormigas { to { stroke-dashoffset: -16; } }
+.ex-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+@media (max-width: 700px) { .ex-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ex-stat { border: 1px solid var(--borde); border-radius: 10px; padding: 8px 10px; }
+.ex-stat b { display: block; font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.ex-stat span { font-size: 11.5px; color: var(--suave); }
+.ex-vision { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+#ex-foto { width: 100%; image-rendering: pixelated; border-radius: 8px; background: var(--rejilla); aspect-ratio: 4 / 3; display: block; }
+#ex-foto.flash { animation: flash .6s ease-out; }
+@keyframes flash { from { box-shadow: 0 0 0 4px var(--acento); } }
+#ex-pred { width: 100%; max-width: 170px; display: block; margin: 0 auto; }
+#ex-arq { width: 100%; height: auto; display: block; margin: 12px 0 4px; }
+#ex-arq.pulso .ex-capa { animation: pulso .7s ease-out both; }
+@keyframes pulso { 30% { filter: drop-shadow(0 0 6px var(--acento)); transform: translateY(-2px); } }
+.ex-barras { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin-top: 8px; }
+.ex-barra { display: grid; grid-template-columns: 140px 1fr 42px; align-items: center; gap: 8px; font-size: 12.5px; }
+.ex-barra span { color: var(--suave); }
+.ex-barra b { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ex-tubo { height: 9px; border-radius: 5px; background: var(--rejilla); overflow: hidden; }
+.ex-tubo div { height: 100%; background: var(--suave); transition: width .5s; }
+.ex-barra.si .ex-tubo div { background: var(--acento); }
+.ex-barra.si b { color: var(--acento); }
+@media (max-width: 1250px) { .ex-barras { grid-template-columns: 1fr; } }
+#ex-eventos { max-height: 330px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.ex-evento { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: start; font-size: 13.5px; padding: 7px 9px; border-radius: 8px; background: var(--fondo); animation: entra .3s ease-out; }
+.ex-evento.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.ex-evento.err { background: color-mix(in srgb, var(--error) 14%, transparent); }
+.ex-evento.aviso { background: color-mix(in srgb, var(--aviso) 14%, transparent); }
+.ex-evento.plan .ex-txt { color: var(--suave); }
+.ex-t { font-size: 11px; color: var(--suave); font-variant-numeric: tabular-nums; }
+.ex-leyenda i { height: 5px; }
+@media (prefers-reduced-motion: reduce) { #carro, #ex-carro { transition: none !important; } .toast { animation: none; } .ex-hormigas, .ex-nueva, #ex-arq.pulso .ex-capa { animation: none; } }
 </style>
 </head>
 <body>
 <header>
   <h1>Agente laberinto <small id="nombre-mapa"></small></h1>
+  <nav class="modos" aria-label="Modo de la demo">
+    <button class="activo" data-modo="modo-conocido">Mapa conocido</button>
+    <button data-modo="modo-explorar">Exploración con cámara · red neuronal</button>
+  </nav>
   <div class="chips">
     <span class="chip" title="Conexión con el carro"><span class="punto" id="p-con"></span><span id="t-con">Buscando el carro…</span></span>
     <span class="chip" title="Fase del ejecutor"><span class="punto" id="p-fase"></span><span id="t-fase">—</span></span>
@@ -115,7 +165,7 @@ tr.alg.sel td { background: color-mix(in srgb, var(--acento) 12%, transparent); 
   </div>
 </header>
 
-<main>
+<main id="modo-conocido" class="modo">
   <section class="panel">
     <h2>Laberinto</h2>
     <div class="fila">
@@ -227,6 +277,59 @@ tr.alg.sel td { background: color-mix(in srgb, var(--acento) 12%, transparent); 
     </div>
   </section>
 </main>
+
+<main id="modo-explorar" class="modo explorar" hidden>
+  <section class="panel">
+    <h2>Lo que el carro sabe del laberinto</h2>
+    <p class="nota" style="margin:-4px 0 10px">El carro solo conoce el tamaño, la salida y la meta. Cada pared la descubre con la cámara: en cada pose nueva la red neuronal del ESP32-S3 mira las 2 celdas de adelante, el carro anota lo que ve, planea con A* sobre lo que cree y da un paso.</p>
+    <div class="fila">
+      <button id="ex-enviar" disabled title="Manda el mapa elegido en «Mapa conocido»: el carro usa solo su tamaño, salida y meta">Enviar tamaño, salida y meta</button>
+      <label class="campo"><input type="checkbox" id="ex-real"> Comparar con el mapa real</label>
+    </div>
+    <svg id="ex-lienzo" role="img" aria-label="Mapa que va armando el carro mientras explora"></svg>
+    <div class="leyenda ex-leyenda">
+      <span><i style="background:var(--acento)"></i>Pared que vio la red</span>
+      <span><i style="background:var(--carro)"></i>Pared que confirmaron los sensores</span>
+      <span><i style="background:var(--ok);opacity:.6"></i>Lado abierto</span>
+      <span><i style="background:var(--rejilla)"></i>Sin ver todavía</span>
+      <span><i style="background:var(--error)"></i>Distinto del mapa real</span>
+    </div>
+    <div class="fila">
+      <button class="primario grande" id="ex-go" disabled>🔍 Explorar</button>
+      <button class="grande" id="ex-mirar" disabled title="Una foto y una inferencia, con el carro quieto">📷 Mirar</button>
+      <button class="peligro grande" id="ex-stop" disabled>■ STOP</button>
+      <span class="separador"></span>
+      <label class="campo">Corrida guardada <select id="ex-rep"></select></label>
+      <select id="ex-vel" title="Velocidad de la repetición"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select>
+      <button id="ex-repetir" disabled>▶ Repetir</button>
+    </div>
+    <div class="ex-stats">
+      <div class="ex-stat"><b id="ex-s-tiempo">—</b><span>tiempo</span></div>
+      <div class="ex-stat"><b id="ex-s-cam">—</b><span>consultas a la red</span></div>
+      <div class="ex-stat"><b id="ex-s-celdas">—</b><span>celdas visitadas</span></div>
+      <div class="ex-stat"><b id="ex-s-lados">—</b><span>lados conocidos</span></div>
+      <div class="ex-stat" title=""><b id="ex-s-acierto">—</b><span id="ex-s-acierto-nota">acierto contra el mapa real</span></div>
+    </div>
+  </section>
+
+  <div class="ex-col">
+    <section class="panel">
+      <h2>Cámara → red neuronal en el ESP32-S3</h2>
+      <div class="ex-vision">
+        <div><canvas id="ex-foto" width="64" height="48" aria-label="Foto que vio la red"></canvas><div class="nota" id="ex-foto-nota" style="margin-top:6px">Toca «Mirar» o «Explorar» (o repite una corrida).</div></div>
+        <div><svg id="ex-pred" viewBox="0 0 160 240" aria-label="Paredes que predice la red en las 2 celdas de adelante"></svg><div class="nota" style="text-align:center">lo que cree que tiene adelante</div></div>
+      </div>
+      <svg id="ex-arq" viewBox="0 0 425 130" aria-label="Arquitectura de la red"></svg>
+      <div class="nota">TensorFlow Lite Micro + ESP-NN (las instrucciones vectoriales del S3), cuantizada a int8. <span id="ex-tiempos"></span></div>
+      <div class="ex-barras" id="ex-barras"></div>
+      <p class="nota" id="ex-modelo" style="margin-bottom:0"></p>
+    </section>
+    <section class="panel">
+      <h2>Decisiones del agente</h2>
+      <div id="ex-eventos"><span class="nota">Aquí aparece lo que va viendo y decidiendo.</span></div>
+    </section>
+  </div>
+</main>
 <div id="avisos"></div>
 
 <script>
@@ -296,6 +399,7 @@ async function cargarMapa() {
   dibujar();
   tablaAlgoritmos();
   revisarMapaCarro();
+  if (window.explorador) explorador.redibujar();
 }
 
 function ponerEnSalida() {
@@ -426,6 +530,7 @@ function revisarMapaCarro() {
 // ---------- líneas que manda el carro ----------
 function procesar(t) {
   let m;
+  if (window.explorador) explorador.linea(t);
   if ((m = t.match(/^OK MAPA (\d+)x(\d+) inicio=(\d+),(\d+),([NESO]) meta=(\d+),(\d+)/))) {
     e.mapaCarro = { filas: +m[1], cols: +m[2], inicio: `${m[3]},${m[4]},${m[5]}`, meta: `${m[6]},${m[7]}` };
     e.rutaCarro = null;
@@ -563,6 +668,7 @@ function actualizarBotones() {
   document.querySelectorAll("[data-paso]").forEach((b) => (b.disabled = !c || mov));
   $("p-fase").className = "punto " + (mov ? "aviso" : "");
   $("t-fase").textContent = !c ? "—" : mov ? (e.enRuta ? "En ruta" : "Moviéndose") : "Quieto";
+  if (window.explorador) explorador.botones();
 }
 
 $("sel-mapa").onchange = cargarMapa;
@@ -604,6 +710,11 @@ document.querySelectorAll(".pestanas button").forEach((b) => (b.onclick = () => 
   document.querySelectorAll(".pestanas button").forEach((x) => x.classList.toggle("activa", x === b));
   document.querySelectorAll(".vista").forEach((v) => v.classList.toggle("activa", v.id === b.dataset.vista));
   if (b.dataset.vista === "v-log") $("log").scrollTop = $("log").scrollHeight;   // oculta no baja sola
+}));
+document.querySelectorAll(".modos button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".modos button").forEach((x) => x.classList.toggle("activo", x === b));
+  document.querySelectorAll(".modo").forEach((m) => (m.hidden = m.id !== b.dataset.modo));
+  try { localStorage.setItem("modo", b.dataset.modo); } catch (_) {}
 }));
 document.addEventListener("keydown", (ev) => {   // barra espaciadora = STOP, para la demo
   if (ev.key === " " && document.activeElement.tagName !== "INPUT" && e.conectado) { ev.preventDefault(); cmd("STOP"); }
@@ -659,8 +770,16 @@ setInterval(() => {   // consultas automáticas, solo con el carro quieto (el AD
 }, 5000);
 setInterval(() => { if (e.conectado && !e.moviendo) cmd("INFO", true); }, 15000);
 
-cargarMapas().then(escuchar);
+// ?sin_eventos: no se conecta al carro (para capturas de pantalla o mostrar solo repeticiones)
+cargarMapas().then(() => { if (!new URLSearchParams(location.search).has("sin_eventos")) escuchar(); });
 actualizarBotones();
+</script>
+<script src="/explorar.js"></script>
+<script>
+try {   // volver al modo que estaba abierto (o ?modo=explorar)
+  const modo = new URLSearchParams(location.search).get("modo") === "explorar" ? "modo-explorar" : localStorage.getItem("modo");
+  if (modo) document.querySelector(`.modos button[data-modo="${modo}"]`)?.click();
+} catch (_) {}
 </script>
 </body>
 </html>

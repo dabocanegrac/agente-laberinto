@@ -1,7 +1,7 @@
 """Junta las fotos para entrenar la red: python -m pc.red.juntar maps/simulados/prueba_4x4.txt
 
-El carro recorre TODAS las celdas del laberinto (que acá sí conocemos) y en cada una gira 4 veces; en cada
-orientación se baja la foto 64x48 de la cámara (http://192.168.4.50/mini, la misma que recibe el S3) y la
+El carro recorre TODAS las celdas del laberinto (que acá sí conocemos) en profundidad, volviendo por donde vino
+(sin vueltas en el sitio: cada giro lo corre 1-2 cm); en cada parada se baja la foto 64x48 de la cámara (http://192.168.4.50/mini, la misma que recibe el S3) y la
 etiqueta sale del mapa (la cámara no alcanza a ver la línea de enfrente de su celda: ve desde ~5 cm después):
   izq1, der1, fondo1   paredes de la celda siguiente
   izq2, der2, fondo2   paredes de la de 2 adelante

@@ -1,8 +1,7 @@
-// Cámara del agente (ESP32-CAM AI-Thinker + OV2640). Va en un mástil, inclinada hacia adelante, y mira la
-// celda SIGUIENTE: su pared izquierda, su pared derecha y la línea del fondo. Así el carro conoce las
-// paredes de una celda antes de entrar a ella.
-// Solo mide con el carro quieto en el centro de una celda: las líneas caen siempre en los mismos píxeles
-// (aunque la imagen esté en perspectiva), así que bastan rectángulos fijos.
+// Cámara del agente (ESP32-CAM AI-Thinker + OV2640). Va en un mástil, inclinada hacia adelante lo más que da, y
+// mira las 2 celdas de adelante (la línea de enfrente de su propia celda queda bajo la nariz del carro: no la ve).
+// Lo que usa el carro es IMG? (la foto de 64x48 para la red neuronal del S3, ver docs/FASE2_CAMARA.md).
+// PAREDES? es el método anterior, sin red: rectángulos fijos (ROI) con el carro quieto en el centro de la celda.
 //
 // UART con el ESP32-S3 (115200). El S3 manda "PAREDES?" y la cámara responde:
 //   PAREDES <izq> <der> <fondo>  # izq=<%> der=<%> fondo=<%> umbral=<%>     (1 = pared)

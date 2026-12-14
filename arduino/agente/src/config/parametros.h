@@ -13,6 +13,10 @@ struct Parametros {
   // = 21 cm y 2 = 44 cm con t_celda 301 y t_arranque 65 (antes, sin cámara: 373 y 0).
   int t_arranque = 65;
   int giro_comp = 0;    // % que se le baja a la rueda derecha al girar en el sitio (es más fuerte: el carro se corría)
+  int t_centrar = 0;    // EXPLORAR, experimental (0 = apagado): ms que retrocede antes de tantear la línea de
+                        // enfrente con los laterales (centrar antes de girar y tantear antes de avanzar). Con 250
+                        // centra bien contra una pared, pero con el carro torcido los laterales dan falsos positivos.
+  int t_volver  = 150;  // ms que retrocede despacio después de centrar (se pasa ~3 cm al frenar)
   int t_giro    = 900;  // ms para girar 90° sin giroscopio; con giroscopio, 3 x t_giro es el límite de un giro
   int pwm       = 168;  // PWM de avance (0-255)
   int pwm_giro  = 154;  // PWM con que arranca el giro y de los pulsos de corrección
@@ -71,6 +75,7 @@ struct DefParametro {
 const DefParametro DEF_PARAMETROS[] = {
   {"t_celda", &Parametros::t_celda},     {"t_arranque", &Parametros::t_arranque},
   {"t_giro", &Parametros::t_giro},       {"giro_comp", &Parametros::giro_comp},
+  {"t_centrar", &Parametros::t_centrar}, {"t_volver", &Parametros::t_volver},
   {"pwm", &Parametros::pwm},             {"pwm_giro", &Parametros::pwm_giro},
   {"comp", &Parametros::comp},           {"kp", &Parametros::kp},
   {"umbral", &Parametros::umbral},       {"t_alinear", &Parametros::t_alinear},

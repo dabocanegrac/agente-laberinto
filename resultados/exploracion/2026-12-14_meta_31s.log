@@ -1,0 +1,54 @@
+## Corrida real de EXPLORAR del 14/12/2026 en maps/simulados/prueba_4x4.txt: llegó a la meta en 31,1 s y el mapa
+## que armó (CREENCIA) es idéntico al real. Es el log del carro tal cual (sin las líneas de "2 adelante" ni la
+## foto, que no se guardaron). La interfaz (python -m pc.demo, pestaña Exploración) la puede repetir sin el carro.
+OK EXPLORAR 4x4 desde (0,0,E) a (3,3) sin conocer las paredes
+# cámara en (0,0,E): sig izq=1.00 der=1.00 fondo=0.00
+# plan (astar) desde (0,0,E): F F F R F F F
+# cámara en (0,1,E): sig izq=1.00 der=0.00 fondo=1.00
+# plan (astar) desde (0,1,E): F R F F F L F
+# cámara en (0,2,E): sig izq=1.00 der=0.00 fondo=1.00
+# plan (astar) desde (0,2,E): R F F F L F
+# cámara en (0,2,S): sig izq=0.00 der=1.00 fondo=0.01
+# plan (astar) desde (0,2,S): F F F L F
+# cámara en (1,2,S): sig izq=1.00 der=0.00 fondo=1.00
+# plan (astar) desde (1,2,S): L F R F F
+# cámara en (1,2,E): sig izq=0.00 der=1.00 fondo=1.00
+# plan (astar) desde (1,2,E): R F R F L F L F F
+# plan (astar) desde (1,2,S): F R F L F L F F
+# cámara en (2,2,S): sig izq=0.00 der=0.01 fondo=1.00
+# plan (astar) desde (2,2,S): R F L F L F F
+# cámara en (2,2,O): sig izq=1.00 der=0.00 fondo=1.00
+# plan (astar) desde (2,2,O): F R F L F L F F L F F F
+# cámara en (2,1,O): sig izq=0.02 der=0.00 fondo=1.00
+# plan (astar) desde (2,1,O): R F L F L F F L F F F
+# cámara en (2,1,N): sig izq=0.00 der=1.00 fondo=1.00
+# plan (astar) desde (2,1,N): F L F L F F L F F F
+# cámara en (1,1,N): sig izq=0.00 der=0.01 fondo=1.00
+# plan (astar) desde (1,1,N): L F L F F L F F F
+# cámara en (1,1,O): sig izq=0.00 der=1.00 fondo=1.00
+# plan (astar) desde (1,1,O): F L F F L F F F
+# cámara en (1,0,O): sig izq=0.11 der=0.97 fondo=0.67
+# plan (astar) desde (1,0,O): L F F L F F F
+# cámara en (1,0,S): sig izq=0.98 der=1.00 fondo=0.00
+# plan (astar) desde (1,0,S): F F L F F F
+# cámara en (2,0,S): sig izq=0.00 der=1.00 fondo=1.00
+# plan (astar) desde (2,0,S): F L F F F
+# cámara en (3,0,S): sig izq=1.00 der=0.95 fondo=0.99
+# plan (astar) desde (3,0,S): L F F F
+# cámara en (3,0,E): sig izq=1.00 der=1.00 fondo=0.01
+# plan (astar) desde (3,0,E): F F F
+# cámara en (3,1,E): sig izq=0.98 der=1.00 fondo=0.33
+# plan (astar) desde (3,1,E): F F
+# cámara en (3,2,E): sig izq=0.00 der=1.00 fondo=1.00
+# plan (astar) desde (3,2,E): F
+OK META explorando en 31.1 s (cámara 19 veces, 10 paredes vistas; CREENCIA muestra el mapa)
+OK creencia 4x4 meta 3 3
+CREENCIA 111111111
+CREENCIA 100000101
+CREENCIA 111110101
+CREENCIA 100010001
+CREENCIA 101010111
+CREENCIA 101000101
+CREENCIA 101111101
+CREENCIA 100000001
+CREENCIA 111111111

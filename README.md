@@ -1,12 +1,24 @@
 # agente-laberinto
 
-**[Retomar el montaje del 13 de diciembre](docs/HANDOFF.md)** · [Cableado V2](docs/montaje-v2.md)
+**[Guía para replicarlo desde cero](docs/GUIA_REPLICAR.md)** · [Arquitectura](docs/ARQUITECTURA.md) · [Fase 2: cámara y red neuronal](docs/FASE2_CAMARA.md) · [Montaje](docs/montaje-v2.md) · [Bitácora](docs/HANDOFF.md)
 
-Agente que resuelve un laberinto impreso. Conoce el mapa de antemano: **el carro recibe el mapa, calcula la ruta a bordo con BFS** y la ejecuta en un carro 2WD con ESP32-S3, usando sensores IR para detectar las paredes y corregir la deriva.
+Agente que resuelve un laberinto de cinta en un carro 2WD con ESP32-S3. Ciclo **percibir → planear → actuar**,
+todo dentro del carro. Dos modos, que se eligen en la demo:
 
-Ciclo del agente: **percibir → planear → actuar**, todo dentro del carro.
+1. **Mapa conocido (`GO`).** El carro recibe el mapa, calcula la ruta a bordo con BFS o A* (la misma que la
+   referencia en Python; lo verifican los tests) y la recorre. Usa el giroscopio para los giros y los
+   sensores IR para corregir la deriva y alinearse con las paredes.
+2. **Exploración con cámara (`EXPLORAR`).** El carro solo sabe el tamaño, la salida y la meta. Una ESP32-CAM
+   le manda una foto de 64x48 por cable, y una **red neuronal convolucional que corre en el propio ESP32-S3**
+   (TensorFlow Lite Micro + ESP-NN, int8, ~12 ms) dice qué paredes hay en las 2 celdas de adelante. El carro
+   arma su mapa, planea con A* sobre lo que cree y da un paso. Llegó a la meta con el mapa perfecto, pero
+   todavía se pierde cuando se corre al girar: ver [FASE2_CAMARA.md](docs/FASE2_CAMARA.md).
 
-Proyecto de la clase de IA, Universidad Nacional.
+| Mapa conocido | Exploración con cámara |
+|---|---|
+| ![Mapa conocido](docs/demo-mapa-conocido.png) | ![Exploración](docs/demo-exploracion.png) |
+
+Proyecto de la clase de IA, Universidad Nacional (2026).
 
 ## Estructura
 
@@ -24,15 +36,19 @@ agente-laberinto/
 │   ├── simulador.py      # python -m pc.simulador <mapa>: dibuja el mapa y anima la ruta
 │   ├── comparar.py       # python -m pc.comparar: todos los algoritmos en todos los mapas → resultados/
 │   ├── enviar.py         # python -m pc.enviar <mapa>: manda el mapa al carro
-│   ├── camara.py         # python -m pc.camara: encuentra la cámara (hotspot o agente-cam) y abre el visor
+│   ├── camara.py         # python -m pc.camara: encuentra la cámara y abre el visor en vivo
+│   ├── red/              # fase 2: juntar.py (fotos etiquetadas), entrenar.py (red → modelo.h), evaluar.py
 │   ├── imprimir.py       # python -m pc.imprimir <mapa>: PDF para el plotter o para armarlo
-│   ├── demo.py + demo/   # python -m pc.demo: interfaz web de la demo (mapa, algoritmos, carro en vivo)
+│   ├── demo.py + demo/   # python -m pc.demo: interfaz web (mapa conocido y exploración con cámara)
 │   └── tests/            # corren solos con todos los algoritmos y todos los mapas
-├── resultados/           # tablas de comparación para el informe (comparacion.csv)
+├── datos/camara/         # fotos de entrenamiento (64x48 .pgm) + etiquetas.csv
+├── resultados/           # comparacion.csv (algoritmos) y exploracion/ (logs de EXPLORAR para repetir en la demo)
 ├── arduino/
-│   ├── agente/           # firmware del carro: recibe el mapa, planea a bordo y recorre la ruta
+│   ├── agente/           # firmware del carro: mapa, planificación a bordo, GO y EXPLORAR
 │   │   ├── src/planner/  #   lector del mapa, BFS y A* en C++ (misma ruta que Python, lo verifican los tests)
-│   │   └── src/imu/      #   giroscopio MPU6050: giros por ángulo y rumbo al avanzar
+│   │   ├── src/imu/      #   giroscopio MPU6050: giros por ángulo y rumbo al avanzar
+│   │   └── src/vision/   #   red neuronal (TFLite Micro + ESP-NN) y el modelo entrenado (modelo.h)
+│   ├── camara/           # firmware de la ESP32-CAM: foto 64x48 por UART, visor web, red Wi-Fi
 │   ├── control_remoto/   # manejar el carro y ver los sensores desde el celular
 │   └── pruebas/          # sketches sueltos, uno por carpeta
 └── docs/                 # arquitectura, informe, fotos
@@ -76,7 +92,7 @@ agente-laberinto/
 Desde la raíz del repo:
 
 ```
-pip install pytest ziglang reportlab
+pip install -e ".[dev,simulador,imprimir]"          # para la red neuronal, además: ".[red]"
 python -m pc.generar --filas 8 --cols 8 --ciclos 0.15              # genera mapa aleatorio
 python -m pc.planear maps/simulados/ejemplo_5x5.txt              # ruta de BFS
 python -m pc.planear maps/simulados/ejemplo_5x5.txt --algo all   # tabla con todos los algoritmos
@@ -100,7 +116,7 @@ El carro valida el mapa, lo guarda (sobrevive a un reinicio), calcula la ruta y 
 
 Para calibrar y correr la ruta: `python -m pc.consola` (por Wi-Fi) o `python -m pc.consola --puerto <puerto>` (por cable). Una línea vacía manda `STOP`. Los comandos están en `docs/ARQUITECTURA.md` (4.4) y el paso a paso en `docs/HANDOFF.md`.
 
-**Hotspot del celular (recomendado):** así el PC queda en la misma red que el carro sin perder internet. Se configura una vez con `RED_SSID <nombre>`, `RED_CLAVE <clave>` y `RED CONECTAR` (quedan en la memoria del carro, no en el código). El hotspot tiene que dar 2.4 GHz. El carro mantiene también su red propia de respaldo. `pc.enviar` y `pc.consola` encuentran el carro solos: la última IP conocida (`~/.agente-laberinto-ip`), la red propia o barriendo la subred del hotspot, porque el hotspot de Android no deja pasar mDNS ni broadcast.
+**Redes:** todo va en la red del carro: el PC, el carro (192.168.4.1) y la cámara (192.168.4.50). No hace falta internet. Para tener internet a la vez, usar Ethernet o el celular conectado por USB. El hotspot del celular por Wi-Fi **no sirve con la cámara**: muchos celulares aíslan a los equipos entre sí. (El carro todavía puede unirse a un hotspot con `RED_SSID`, `RED_CLAVE` y `RED CONECTAR`; `pc.enviar` y `pc.consola` lo encuentran barriendo la subred.)
 
 ### Interfaz de la demo
 
@@ -110,7 +126,11 @@ python -m pc.demo --ip 10.55.105.33                    # sin buscar el carro
 python -m pc.demo --sin-carro                          # solo mapas y algoritmos
 ```
 
-Una página en el navegador, sin dependencias ni internet (sirve en el sitio de la demo):
+Una página en el navegador, sin dependencias ni internet (sirve en el sitio de la demo). Arriba se elige el modo.
+
+**Exploración con cámara · red neuronal:** el mapa que va armando el carro (paredes vistas, confirmadas, sin ver y el plan de A* animado), la foto exacta que vio la red, las 6 salidas y el diagrama de la red, las decisiones paso a paso y el acierto contra el mapa real. Cada corrida en vivo se guarda en `resultados/exploracion/` y se puede **repetir sin el carro** (`?modo=explorar&repetir=2026-12-14_meta_31s`). Detalle en [FASE2_CAMARA.md](docs/FASE2_CAMARA.md).
+
+**Mapa conocido:**
 - **Laberinto:** elegir un mapa de `maps/` (o dejarlo fijo con `?mapa=maps/fisicos/mapa1.txt` en la URL), mandarlo al carro, GO, Volver y STOP (también con la barra espaciadora). El carro se mueve en vivo sobre el mapa con la posición que reporta en cada tramo, y avisa si el carro tiene otro mapa o si su ruta no coincide con la de BFS en Python.
 - **Algoritmos:** ruta, acciones, costo, nodos expandidos y tiempo de cada planificador registrado; tocar una fila dibuja su ruta.
 - **Telemetría:** batería (y la caída de cada movimiento), rumbo del giroscopio, sensores IR y el error del último giro.
@@ -153,7 +173,8 @@ En el Mac con Apple Silicon, el `ctags` del core es x86: instalar Rosetta (`soft
 
 | Sketch | Para qué |
 |---|---|
-| `arduino/agente` | Firmware del carro: recibe el mapa, calcula la ruta y la recorre (`GO`). Comandos por TCP en 192.168.4.1:23 |
+| `arduino/agente` | Firmware del carro: recibe el mapa, calcula la ruta y la recorre (`GO`), o explora con la cámara (`EXPLORAR`). Comandos por TCP en 192.168.4.1:23 |
+| `arduino/camara` | ESP32-CAM: foto 64x48 por UART para la red, visor web, red Wi-Fi (FQBN `esp32:esp32:esp32cam:PartitionScheme=min_spiffs`) |
 | `arduino/control_remoto` | Manejar el carro desde el celular y ver los sensores. Página en http://192.168.4.1 |
 | `arduino/pruebas/diagnostico_esp32s3` | Lectura de los sensores por Serial |
 | `arduino/pruebas/prueba_motores_esp32s3` | Identificar motor izquierdo/derecho y sentido de giro |
@@ -172,7 +193,7 @@ En el Mac con Apple Silicon, el `ctags` del core es x86: instalar Rosetta (`soft
 | Sensores | 3x TCRT5000, salida analógica (AO). 16 cm entre las puntas de los laterales; el frontal a 16 cm del eje de las ruedas |
 | Giroscopio | MPU6050 (módulo GY-521) por I2C, plano con el chip hacia arriba, fijado rígidamente al chasis |
 | Energía | Pack 2S de 18650 (dos portapilas de 1×18650 en serie) con BMS 2S (HW-391) → fusible 5×20 lento → interruptor general → shield (jack DC), divisor de batería, buck fijo a 5 V (cámara) e interruptor de motores → DRV8833. **Nunca USB y batería al tiempo** |
-| Cámara | ESP32-CAM (OV2640) por UART, alimentada por el buck. [Firmware de la cámara](arduino/camara/camara.ino). Integración UART pendiente en el S3 |
+| Cámara | ESP32-CAM AI-Thinker (OV2640) en un mástil, inclinada hacia adelante, alimentada por el buck; foto de 64x48 por UART al S3. [Firmware](arduino/camara/camara.ino) · [Fase 2](docs/FASE2_CAMARA.md) |
 
 ## Cableado
 
@@ -209,4 +230,4 @@ Los pines están en `arduino/agente/src/config/pines_esp32s3.h`.
 
 Los tiempos de movimiento y los umbrales de los sensores dependen de las pilas, la tinta y la luz. Calibrar siempre en el sitio de la demo y con pilas nuevas.
 
-Los valores por defecto de `arduino/agente/src/config/parametros.h` son los que funcionaron el 26/10/2026 en el impreso de prueba (5 de 5 corridas en la meta, ~14 s). Los giros dependen del giroscopio y no de los tiempos, así que en otro sitio normalmente solo hay que recalibrar `umbral`, `t_celda` y `t_alinear` (paso a paso en `docs/HANDOFF.md`).
+Los valores por defecto de `arduino/agente/src/config/parametros.h` son los del 14/12/2026, con el DRV8833, el pack de 18650 y la cámara montada (`t_celda=301`, `t_arranque=65`, `t_freno=250`, `pausa=300`; ruta A en 19 s). Los giros dependen del giroscopio y no de los tiempos, así que en otro sitio normalmente solo hay que recalibrar `umbral`, `t_celda` y `t_alinear` (paso a paso en `docs/HANDOFF.md`). Los valores guardados con `SAVE` mandan sobre los de `parametros.h`.

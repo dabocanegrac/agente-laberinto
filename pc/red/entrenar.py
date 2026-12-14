@@ -64,14 +64,32 @@ def sinteticos(n=600, semilla=0):
     return np.array(xs)[..., None] / 255.0, np.array(ys, dtype=np.float32)
 
 
-def aumentar(x, y, rng, veces=4):
-    """Más ejemplos: brillo/contraste, ruido y corrimientos de 1-2 px (el carro no queda siempre igual)."""
+def mover(img, rng):
+    """Corre y gira un poco una foto (0..1, ALTO x ANCHO): imita el carro corrido o torcido en la celda."""
+    from PIL import Image
+    im = Image.fromarray((img[..., 0] * 255).astype(np.uint8))
+    borde = int(np.median(img[:4]) * 255)   # rellenar con algo parecido al fondo
+    ang = rng.uniform(-7, 7)
+    dx, dy = rng.integers(-4, 5), rng.integers(-5, 6)
+    im = im.rotate(ang, resample=Image.BILINEAR, translate=(int(dx), int(dy)), fillcolor=borde)
+    return np.asarray(im, dtype=np.float32)[..., None] / 255.0
+
+
+def aumentar(x, y, rng, veces=4, fuerte=False):
+    """Más ejemplos: brillo/contraste, ruido y corrimientos de 1-2 px (el carro no queda siempre igual).
+
+    fuerte=True (--aumento-fuerte): además corre y gira cada foto (hasta 4-5 px y 7°) para imitar el carro corrido
+    en la celda. Probado el 14/12: con las fotos del carro corrido subió el acierto de 66 % a 69 % pero bajó izq1
+    en validación (100 % → 90 %), así que el modelo que quedó en el carro es el de la versión simple."""
     xs, ys = [x], [y]
-    for _ in range(veces):
-        a = x * rng.uniform(0.7, 1.3, (len(x), 1, 1, 1)) + rng.uniform(-0.15, 0.15, (len(x), 1, 1, 1))
+    for _ in range(2 * veces if fuerte else veces):
+        if fuerte:
+            a = np.stack([mover(im, rng) for im in x])
+        else:
+            dx, dy = rng.integers(-2, 3), rng.integers(-2, 3)
+            a = np.roll(x, (dy, dx), axis=(1, 2))
+        a = a * rng.uniform(0.7, 1.3, (len(x), 1, 1, 1)) + rng.uniform(-0.15, 0.15, (len(x), 1, 1, 1))
         a = a + rng.normal(0, 0.03, a.shape)
-        dx, dy = rng.integers(-2, 3), rng.integers(-2, 3)
-        a = np.roll(a, (dy, dx), axis=(1, 2))
         xs.append(np.clip(a, 0, 1))
         ys.append(y)
     return np.concatenate(xs), np.concatenate(ys)
@@ -143,6 +161,7 @@ def main(argv=None):
     p.add_argument("--sinteticos", action="store_true", help="probar la cadena con fotos falsas")
     p.add_argument("--epocas", type=int, default=40)
     p.add_argument("--salida", default=str(SALIDA_C))
+    p.add_argument("--aumento-fuerte", action="store_true", help="corre y gira cada foto (imita el carro corrido)")
     args = p.parse_args(argv)
 
     import tensorflow as tf
@@ -152,7 +171,7 @@ def main(argv=None):
     print(f"{len(x)} fotos; pared en izq/frente/der: {y.mean(0).round(2)}")
     orden = rng.permutation(len(x))
     corte = int(len(x) * 0.8)
-    xe, ye = aumentar(x[orden[:corte]], y[orden[:corte]], rng)
+    xe, ye = aumentar(x[orden[:corte]], y[orden[:corte]], rng, fuerte=args.aumento_fuerte)
     xv, yv = x[orden[corte:]], y[orden[corte:]]
 
     def perdida(yv_, yp):   # -1 = celda fuera del laberinto: no cuenta

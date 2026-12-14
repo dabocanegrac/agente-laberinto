@@ -1,4 +1,4 @@
-# Fase 2: cámara + red neuronal · 14 de diciembre de 2026 (madrugada)
+# Fase 2: cámara + red neuronal · 14 de diciembre de 2026
 
 Rama `fase2/camara-red`. El `GO` con mapa sigue igual de confiable; todo lo nuevo es aparte.
 
@@ -21,12 +21,21 @@ cada parada; etiquetas del mapa) → `datos/camara/` (220 fotos de prueba_4x4 y 
 83–100 % (las salidas < 85 % no se usan). Comandos: `CAM`, `MODELO`, `IMG`.
 
 **`EXPLORAR`** (sin conocer las paredes: tamaño, salida y meta del mapa guardado): en cada pose nueva mira con la
-cámara, anota, planea con A* (costo de giro 2) y da un paso. Si se queda sin camino desconfía de las paredes
-vistas una sola vez; los laterales detectan una línea atravesada al arrancar (pared enfrente) y vuelve.
-`CREENCIA` imprime el mapa que armó. Resultado: 1 corrida perfecta (31,1 s, mapa idéntico al real) y otras
-que fallan **cuando el carro se corre al girar en el sitio** (4 giros R: 1 cm der + 2 atrás; 4 L: 6 izq + 2
-adelante; `giro_comp` no lo arregla, queda en 0). Siguiente: re-centrarse contra una pared conocida (retroceder
-hasta que el frontal vea la línea y avanzar una distancia fija).
+cámara, anota (votos pared/libre), planea con A* (costo de giro 2) y da un paso. `CREENCIA` imprime el mapa que
+armó. Resultado: 1 de 10 corridas a la meta con el mapa idéntico al real (31,1 s); las demás fallan **cuando el
+carro se corre al girar en el sitio** (4 giros R: 1 cm der + 2 atrás; 4 L: 6 izq + 2 adelante; `giro_comp` no lo
+arregla, queda en 0). Probamos re-centrarse y tantear la línea de enfrente con los laterales (`CENTRAR`,
+`t_centrar`): centra bien contra una pared, pero en las corridas no mejoró; quedó apagado (`t_centrar=0`,
+guardado). Tabla de corridas y qué haríamos distinto: [FASE2_CAMARA.md](FASE2_CAMARA.md), sección 7.
+
+**Demo:** `python -m pc.demo` tiene dos modos (Mapa conocido / Exploración con cámara). La exploración muestra la
+foto que vio la red, sus 6 salidas, el mapa que arma y el plan; cada corrida se guarda en
+`resultados/exploracion/` y se puede repetir sin el carro (`2026-12-14_meta_31s` = la corrida perfecta).
+
+**Estado del carro al cerrar (14/12, madrugada):** firmware de esta rama, modelo de 220 fotos, mapa
+`prueba_4x4` cargado, parámetros guardados (`t_celda=301`, `t_arranque=65`, `t_freno=250`, `pausa=300`,
+`t_centrar=0`). Pendiente: el informe (`docs/informe`) todavía describe el L298N y no la fase 2; cargar la
+batería antes de la demo; el carro aún tiene guardado un hotspot de prueba (`RED BORRAR` si molesta).
 
 # Retomar el carro · 13 de diciembre de 2026
 

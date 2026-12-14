@@ -254,8 +254,22 @@ bool negro(int v) { return v > par.umbral; }
 unsigned long motorHasta = 0;   // MOTOR de prueba en curso (millis de fin), 0 = ninguno
 float rumboMotor = 0;
 
-enum Fase { QUIETO, AVANZAR, BUSCAR_LINEA, ALINEAR, GIRAR, PULSO, PAUSA, RETROCEDER };
-const char* NOMBRE_FASE[] = {"QUIETO", "AVANZAR", "BUSCAR_LINEA", "ALINEAR", "GIRAR", "PULSO", "PAUSA", "RETROCEDER"};
+enum Fase { QUIETO, AVANZAR, BUSCAR_LINEA, ALINEAR, GIRAR, PULSO, PAUSA, RETROCEDER, CENTRAR_ATRAS, CENTRAR_ADELANTE,
+            CENTRAR_VOLVER, SONDEAR_ATRAS, SONDEAR };
+const char* NOMBRE_FASE[] = {"QUIETO", "AVANZAR", "BUSCAR_LINEA", "ALINEAR", "GIRAR", "PULSO", "PAUSA", "RETROCEDER",
+                             "CENTRAR_ATRAS", "CENTRAR_ADELANTE", "CENTRAR_VOLVER",
+                             "SONDEAR_ATRAS", "SONDEAR"};
+// EXPLORAR, antes de cada avance: tantear la línea de enfrente (la cámara no la ve). Retrocede t_centrar y avanza
+// despacio hasta T_SONDEO: si los laterales la pisan hay pared (y queda centrado); si no, avanza. Como empieza
+// siempre desde atrás de la línea, no depende de cuánto lo corrió el giro anterior.
+const unsigned long T_SONDEO = 650;   // centrando, los laterales pisaron la línea a los 270-490 ms
+bool sondeoOk = false;
+// Re-centrar contra la pared de enfrente: centrado, los laterales (11 cm adelante del eje) quedan sobre la línea
+// de enfrente (10-12 cm). Retrocede t_centrar ms (queda detrás, sobre el blanco de la celda) y avanza despacio hasta
+// que los DOS laterales pisan la línea: centrado ±1 cm. No mira más allá de la línea (en el borde es el piso negro).
+// Borra lo que se corrió en ese eje (los giros en el sitio lo corren 1-2 cm cada uno). EXPLORAR lo hace antes de
+// girar con una pared conocida enfrente; CENTRAR, a mano.
+const unsigned long T_CENTRAR_MAX = 1500;  // avanzando más que esto sin ver la línea: no estaba, parar
 // EXPLORAR: la línea de enfrente de la celda queda debajo del carro (la cámara no la ve), pero los laterales van
 // 11 cm adelante del eje, justo donde está esa línea (10-12 cm). Si en el arranque del avance los DOS ven negro a
 // la vez, es una línea atravesada = pared enfrente: frenar, volver al centro y anotarla. Las líneas de los
@@ -402,7 +416,9 @@ void detener(const char* motivo) {
 }
 
 void siguienteExploracion();
-void anotar(int fila, int col, uint8_t ori, bool pared);
+void imprimirCreencia(Stream& s);
+const uint8_t SEGURO = 100;   // peso de un voto visto de cerca (laterales, o el carro cruzó ese lado)
+void anotar(int fila, int col, uint8_t ori, bool pared, uint8_t peso = 1);
 
 // Arranca la próxima acción de la ruta: las F seguidas van juntas.
 void siguienteAccion() {
@@ -494,6 +510,19 @@ void avanzarCorrigiendo() {
   ruedas(der, izq);
 }
 
+// Recto despacio (pwm_min) manteniendo el rumbo con el giroscopio; sentido = +1 adelante, -1 atrás.
+void rectoLento(int sentido) {
+  int der = par.pwm_min, izq = par.pwm_min;
+  if (imu::ok() && par.kr > 0) {
+    int c = constrain((int)(par.kr * (imu::rumbo() - ej.rumboObj)), -40, 40);
+    if (sentido > 0) { der += c; izq -= c; }
+    else { der -= c; izq += c; }
+    int falta = par.pwm_min - min(der, izq);
+    if (falta > 0) { der += falta; izq += falta; }
+  }
+  ruedas(sentido * der, sentido * izq);
+}
+
 const unsigned long T_MAX_GO = 90000;   // si en 90 s no llegó, algo salió mal: parar
 const unsigned long T_MAX_EXPLORAR = 300000;   // explorando va celda por celda y consulta la cámara: más tiempo
 
@@ -516,8 +545,7 @@ void atenderEjecutor() {
           pwmRetroceso = aproximando() ? par.pwm_aprox : par.pwm;
           ej.pose.fila -= DF[ej.pose.ori];   // no llegó a la celda siguiente
           ej.pose.col -= DC[ej.pose.ori];
-          anotar(ej.pose.fila, ej.pose.col, ej.pose.ori, true);
-          anotar(ej.pose.fila, ej.pose.col, ej.pose.ori, true);   // dos veces: vista de cerca, no se borra
+          anotar(ej.pose.fila, ej.pose.col, ej.pose.ori, true, SEGURO);   // vista de cerca: no se borra
           frenoCorto();
           logf("# los laterales pisaron una línea atravesada (izq=%d der=%d): pared enfrente de (%d,%d,%c), vuelvo",
                l.izq, l.der, ej.pose.fila, ej.pose.col, planner::LETRA_ORI[ej.pose.ori]);
@@ -609,6 +637,74 @@ void atenderEjecutor() {
         return;
       }
       ruedas(-pwmRetroceso, -pwmRetroceso);   // salida() ya compensa la batería
+      return;
+    case CENTRAR_ATRAS:
+      if (ej.transcurrido() >= ej.dur) {
+        frenoCorto();
+        latIzqVio = latDerVio = false;
+        ej.entrar(CENTRAR_ADELANTE, T_CENTRAR_MAX);
+        return;
+      }
+      rectoLento(-1);
+      return;
+    case CENTRAR_ADELANTE: {
+      if (ej.transcurrido() < 80) return;   // que frene antes de cambiar de sentido
+      Lectura l = leerSensores();
+      latIzqVio |= negro(l.izq);
+      latDerVio |= negro(l.der);
+      if (latIzqVio && latDerVio) {
+        frenoCorto();
+        logf("# centrar: los laterales pisaron la línea de enfrente a los %lu ms; vuelvo %d ms", ej.transcurrido() - 80,
+             par.t_volver);
+        ej.entrar(CENTRAR_VOLVER, par.t_volver);   // se pasa ~3 cm (reacción + deslizamiento): devolverlos
+        return;
+      }
+      if (ej.transcurrido() >= ej.dur) {
+        logf("# centrar: no encontré la línea de enfrente en %lu ms", ej.dur);
+        terminarMovimiento();
+        return;
+      }
+      rectoLento(1);
+      return;
+    }
+    case SONDEAR_ATRAS:
+      if (ej.transcurrido() >= ej.dur) {
+        frenoCorto();
+        latIzqVio = latDerVio = false;
+        ej.entrar(SONDEAR, T_SONDEO);
+        return;
+      }
+      rectoLento(-1);
+      return;
+    case SONDEAR: {
+      if (ej.transcurrido() < 80) return;
+      Lectura l = leerSensores();
+      latIzqVio |= negro(l.izq);
+      latDerVio |= negro(l.der);
+      if (latIzqVio && latDerVio) {
+        frenoCorto();
+        anotar(ej.pose.fila, ej.pose.col, ej.pose.ori, true, SEGURO);
+        logf("# tanteo: hay pared enfrente de (%d,%d,%c) (laterales a los %lu ms); me centro y replaneo",
+             ej.pose.fila, ej.pose.col, planner::LETRA_ORI[ej.pose.ori], ej.transcurrido() - 80);
+        ej.entrar(CENTRAR_VOLVER, par.t_volver);
+        return;
+      }
+      if (ej.transcurrido() >= ej.dur) {
+        sondeoOk = true;   // no hay línea: volver lo que se adelantó y avanzar (siguienteExploracion lo arranca)
+        frenoCorto();
+        ej.entrar(CENTRAR_VOLVER, max(0L, (long)T_SONDEO - 80 - par.t_centrar));
+        return;
+      }
+      rectoLento(1);
+      return;
+    }
+    case CENTRAR_VOLVER:
+      if (ej.transcurrido() < 80) return;
+      if (ej.transcurrido() >= ej.dur + 80) {
+        terminarMovimiento();
+        return;
+      }
+      rectoLento(-1);
       return;
     case PULSO:
       // Sin contramarcha: con un pulso tan corto, la reversa deshace lo que giró.
@@ -858,7 +954,12 @@ planner::Mapa creencia;
 uint8_t conocido[planner::MAX_FILAS][planner::MAX_COLS];   // bits N E S O: lados ya vistos
 uint8_t cercano[planner::MAX_FILAS][planner::MAX_COLS];    // bits N E S O: vistos desde la celda de al lado
 uint8_t mirado[planner::MAX_FILAS][planner::MAX_COLS];     // bits N E S O: ya sacó foto en esa pose
-uint8_t veces[planner::MAX_FILAS][planner::MAX_COLS][4];   // cuántas veces la red vio ese lado
+// Votos por lado: la red puede equivocarse desde una pose corrida, así que gana la mayoría (empate: lo último).
+// Lo que se sabe de cerca (los laterales pisaron la línea, o el carro cruzó ese lado) vale SEGURO.
+uint8_t votosPared[planner::MAX_FILAS][planner::MAX_COLS][4];
+uint8_t votosLibre[planner::MAX_FILAS][planner::MAX_COLS][4];
+int ultFilaExp = -1, ultColExp = -1;   // celda de la pose anterior explorando (para marcar el lado cruzado)
+uint8_t centrado[planner::MAX_FILAS][planner::MAX_COLS];   // bits N E S O: ya se re-centró mirando esa pared
 const float ACIERTO_MIN = 0.85f;   // una salida de la red con menos acierto en validación no se usa
 planner::Ruta rutaExp;
 int consultasCam = 0, paredesNuevas = 0;
@@ -923,16 +1024,40 @@ bool consultarCamara(char* crudo, size_t n) {
   return true;
 }
 
-// Anota el lado `ori` de la celda (y el mismo lado visto desde la vecina).
-void anotar(int fila, int col, uint8_t ori, bool pared) {
+// Para la interfaz web (pc.demo): la foto que vio la red, en hex, en una línea "IMG 64 48 <hex>". Solo con el
+// carro quieto (escribe bloqueando ~6 KB).
+void mandarImagen(Stream& s) {
+  static const char H[] = "0123456789abcdef";
+  char buf[2 * 64 + 1];
+  s.printf("IMG %d %d ", red::ANCHO, red::ALTO);
+  for (size_t i = 0; i < sizeof(imgCam); i += 64) {
+    size_t n = min((size_t)64, sizeof(imgCam) - i);
+    for (size_t k = 0; k < n; k++) {
+      buf[2 * k] = H[imgCam[i + k] >> 4];
+      buf[2 * k + 1] = H[imgCam[i + k] & 15];
+    }
+    s.write((const uint8_t*)buf, 2 * n);
+  }
+  s.println();
+}
+
+// Anota un voto para el lado `ori` de la celda (y el mismo lado visto desde la vecina).
+void anotar(int fila, int col, uint8_t ori, bool pared, uint8_t peso) {
   static const int8_t DF[] = {-1, 0, 1, 0}, DC[] = {0, 1, 0, -1};
   int f2 = fila + DF[ori], c2 = col + DC[ori];
   bool hayVecina = f2 >= 0 && f2 < creencia.filas && c2 >= 0 && c2 < creencia.cols;
   if (!hayVecina) pared = true;   // el borde siempre es pared
   if (pared && !creencia.hay_pared(fila, col, ori)) paredesNuevas++;
   uint8_t op = (ori + 2) % 4;
-  if (veces[fila][col][ori] < 255) veces[fila][col][ori]++;
-  if (hayVecina) veces[f2][c2][op] = veces[fila][col][ori];
+  uint8_t& vp = votosPared[fila][col][ori];
+  uint8_t& vl = votosLibre[fila][col][ori];
+  if (pared) vp = min(255, vp + peso);
+  else vl = min(255, vl + peso);
+  if (hayVecina && vp != vl) pared = vp > vl;   // mayoría; empate: lo último que vio
+  if (hayVecina) {
+    votosPared[f2][c2][op] = vp;
+    votosLibre[f2][c2][op] = vl;
+  }
   conocido[fila][col] |= 1 << ori;
   if (pared) creencia.paredes[fila][col] |= 1 << ori;
   else creencia.paredes[fila][col] &= ~(1 << ori);
@@ -979,10 +1104,12 @@ void iniciarCreencia(int filas, int cols, planner::Estado inicio, int metaF, int
       conocido[f][c] = p;   // el borde se sabe
       cercano[f][c] = p;
       mirado[f][c] = 0;
-      for (int o = 0; o < 4; o++) veces[f][c][o] = 0;
+      centrado[f][c] = 0;
+      for (int o = 0; o < 4; o++) votosPared[f][c][o] = votosLibre[f][c][o] = 0;
       (void)k;
     }
   consultasCam = paredesNuevas = 0;
+  ultFilaExp = ultColExp = -1;
 }
 
 void siguienteExploracion() {
@@ -993,6 +1120,14 @@ void siguienteExploracion() {
          (millis() - ej.tGo) / 1000.0f, consultasCam, paredesNuevas);
     return;
   }
+  if (ultFilaExp >= 0 && (ultFilaExp != p.fila || ultColExp != p.col)) {
+    // Llegó desde la celda vecina: ese lado está abierto seguro (el carro lo cruzó).
+    for (uint8_t o = 0; o < 4; o++)
+      if (p.fila + (o == 2) - (o == 0) == ultFilaExp && p.col + (o == 1) - (o == 3) == ultColExp)
+        anotar(p.fila, p.col, o, false, SEGURO);
+  }
+  ultFilaExp = p.fila;
+  ultColExp = p.col;
   if (!(mirado[p.fila][p.col] & (1 << p.ori))) {
     char crudo[160];
     if (!consultarCamara(crudo, sizeof(crudo))) {
@@ -1002,28 +1137,31 @@ void siguienteExploracion() {
     mirado[p.fila][p.col] |= 1 << p.ori;
     consultasCam++;
     logf("# cámara en (%d,%d,%c): %s", p.fila, p.col, planner::LETRA_ORI[p.ori], crudo);
+    if (cliente && cliente.connected()) mandarImagen(cliente);
     anotarVista(p);
   }
   creencia.inicio = p;
   const double cg = COSTO_GIRO_EXPLORAR;
   bool ok = planner::astar(creencia, cg, rutaExp);   // A*: BFS cuenta acciones y no mira el costo del giro
   if (!ok) {
-    // Sin camino: alguna pared vista está mal. Desconfiar de las que vio una sola vez (no del borde) y volver a
-    // planear; si de verdad están, las va a ver otra vez al acercarse.
+    // Sin camino: alguna pared vista está mal. Desconfiar de las dudosas (vistas una vez, o con votos en contra;
+    // no las seguras ni el borde) y volver a planear: si de verdad están, las va a ver otra vez al acercarse, y
+    // si no las ve, los laterales la pisan al arrancar.
     int borradas = 0;
     for (int f = 0; f < creencia.filas; f++)
       for (int c = 0; c < creencia.cols; c++)
         for (uint8_t o = 0; o < 4; o++) {
           int f2 = f + (o == 2) - (o == 0), c2 = c + (o == 1) - (o == 3);
           bool borde = f2 < 0 || f2 >= creencia.filas || c2 < 0 || c2 >= creencia.cols;
-          if (!borde && creencia.hay_pared(f, c, o) && veces[f][c][o] == 1) {
+          uint8_t vp = votosPared[f][c][o], vl = votosLibre[f][c][o];
+          if (!borde && creencia.hay_pared(f, c, o) && vp < SEGURO && (vp == 1 || vl > 0)) {
             creencia.paredes[f][c] &= ~(1 << o);
             creencia.paredes[f2][c2] &= ~(1 << ((o + 2) % 4));
             borradas++;
           }
         }
     if (borradas) {
-      logf("# sin camino: desconfío de %d paredes vistas una sola vez y vuelvo a planear", borradas / 2);
+      logf("# sin camino: desconfío de %d paredes dudosas y vuelvo a planear", borradas / 2);
       ok = planner::astar(creencia, cg, rutaExp);
     }
   }
@@ -1041,9 +1179,23 @@ void siguienteExploracion() {
   logf("# plan (astar) desde (%d,%d,%c): %s", p.fila, p.col, planner::LETRA_ORI[p.ori], plan);
   static const int8_t DF[] = {-1, 0, 1, 0}, DC[] = {0, 1, 0, -1};
   char a = rutaExp.movimientos[0];
+  bool paredEnfrente = (conocido[p.fila][p.col] & (1 << p.ori)) && creencia.hay_pared(p.fila, p.col, p.ori);
+  if (a != 'F' && paredEnfrente && par.t_centrar > 0 && !(centrado[p.fila][p.col] & (1 << p.ori))) {
+    centrado[p.fila][p.col] |= 1 << p.ori;   // una vez por celda y pared: después sigue el plan
+    logf("# centrar contra la pared de enfrente antes de girar");
+    ej.entrar(CENTRAR_ATRAS, par.t_centrar);
+    return;
+  }
+  if (a == 'F' && !sondeoOk && par.t_centrar > 0) {
+    ej.entrar(SONDEAR_ATRAS, par.t_centrar);
+    return;
+  }
+  sondeoOk = false;
+  if (cliente && cliente.connected()) imprimirCreencia(cliente);   // para la interfaz: el mapa que va armando
   if (a == 'F') {
     p.fila += DF[p.ori];
     p.col += DC[p.ori];
+    logf("# paso F -> (%d,%d,%c)", p.fila, p.col, planner::LETRA_ORI[p.ori]);
     // alinear con el frontal solo si ya sabe que la celda nueva tiene pared enfrente
     bool pared = (conocido[p.fila][p.col] & (1 << p.ori)) && creencia.hay_pared(p.fila, p.col, p.ori);
     if (pared) ej.paredesEsperadas++;
@@ -1051,6 +1203,7 @@ void siguienteExploracion() {
   } else {
     int d = a == 'R' ? 1 : -1;
     p.ori = (p.ori + 4 + d) % 4;
+    logf("# paso %c -> (%d,%d,%c)", a, p.fila, p.col, planner::LETRA_ORI[p.ori]);
     empezarGiro(d);
   }
 }
@@ -1250,7 +1403,10 @@ void Consola::procesar(char* l) {
   } else if (strcmp(cmd, "CAM") == 0) {
     char crudo[160];
     if (ej.moviendo()) s->println("ERR se está moviendo");
-    else if (consultarCamara(crudo, sizeof(crudo))) s->printf("OK cam %s\n", crudo);
+    else if (consultarCamara(crudo, sizeof(crudo))) {
+      s->printf("OK cam %s\n", crudo);
+      mandarImagen(*s);
+    }
     else s->printf("ERR %s\n", crudo);
   } else if (strcmp(cmd, "EXPLORAR") == 0) {
     char* v[7] = {arg};
@@ -1301,6 +1457,14 @@ void Consola::procesar(char* l) {
     else {
       pausaFoto = p;
       recorrer(*s, "RECORRER", rutaFija, mapa.inicio, false);
+    }
+  } else if (strcmp(cmd, "CENTRAR") == 0) {
+    if (ej.moviendo()) s->println("ERR ya se está moviendo (STOP primero)");
+    else {
+      s->printf("OK CENTRAR (t_centrar=%d)\n", par.t_centrar);
+      ej.enRuta = false;
+      ej.rumboObj = imu::rumbo();   // mantener el rumbo con el que está
+      ej.entrar(CENTRAR_ATRAS, par.t_centrar);
     }
   } else if (strcmp(cmd, "CREENCIA") == 0) {
     imprimirCreencia(*s);

@@ -21,3 +21,4 @@ desktop.ini
 .claude/
 .omp/
 skills-lock.json
+*.egg-info/

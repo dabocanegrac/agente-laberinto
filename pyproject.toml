@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "agente-laberinto"
 version = "0.1.0"
@@ -10,8 +14,11 @@ dev = ["pytest>=8", "ziglang"]   # ziglang: compilador de C++ para test_planner_
 imprimir = ["reportlab"]
 simulador = ["matplotlib"]
 cable = ["pyserial"]
-red = ["tensorflow", "numpy"]   # pc.red.entrenar: entrena la red de paredes y la exporta al S3
+red = ["tensorflow", "numpy", "pillow"]   # pc.red.entrenar: entrena la red de paredes y la exporta al S3
 
 [tool.pytest.ini_options]
 testpaths = ["pc/tests"]
 pythonpath = ["."]
+
+[tool.setuptools.packages.find]
+include = ["pc*"]   # solo el paquete de Python (arduino/, maps/, datos/ no son paquetes)
