@@ -85,7 +85,7 @@ function lineaExploracion(t, repitiendo = false) {
   if ((m = t.match(/^# cámara en \((\d+),(\d+),([NESO])\): (.*)/))) {
     irA(+m[1], +m[2], m[3]);
     prediccion(m[4], ex.pose);
-    if (repitiendo) fotoDeReferencia(ex.pose);
+    if (repitiendo === true) fotoDeReferencia(ex.pose);   // la corrida no guardó fotos: una de entrenamiento
   } else if ((m = t.match(/^# plan \((\w+)\) desde \((\d+),(\d+),([NESO])\): ([FLR ]*)/))) {
     irA(+m[2], +m[3], m[4]);
     trazarPlan(m[5].trim().split(/\s+/).filter(Boolean));
@@ -131,6 +131,7 @@ function terminarCorrida(repitiendo) {
   if (!repitiendo) {
     e.moviendo = e.enRuta = false; actualizarBotones();
     setTimeout(() => cmd("CREENCIA", true), 600);   // el mapa final que armó el carro
+    setTimeout(cargarRepeticiones, 7000);            // el servidor ya la guardó
   }
 }
 
@@ -452,17 +453,27 @@ function evento(icono, texto, clase = "") {
 }
 
 // ---------- repeticiones ----------
-async function cargarRepeticiones() {
-  const lista = await (await fetch("/api/repeticiones")).json();
-  const sel = $("ex-rep");
-  sel.innerHTML = "";
-  for (const n of lista.slice().reverse()) sel.add(new Option(n.replace(/_/g, " "), n));
-  $("ex-repetir").disabled = !lista.length;
+function nombreCorrida(c) {
+  const f = c.nombre.replace(/^fallidas\//, "").match(/^(\d{4})-(\d\d)-(\d\d)(?:_(\d\d)(\d\d))?/);
+  const fecha = f ? `${f[3]}/${f[2]}${f[4] ? ` ${f[4]}:${f[5]}` : ""}` : c.nombre;
+  return c.exitosa ? `🏁 ${fecha} · meta en ${c.segundos} s` : `✗ ${fecha} · fallida`;
 }
 
-async function repetir() {
+async function cargarRepeticiones() {
+  const lista = await (await fetch("/api/repeticiones")).json();
+  ex.corridas = lista;
+  const sel = $("ex-rep");
+  const antes = sel.value;
+  sel.innerHTML = "";
+  for (const c of lista.filter((c) => c.exitosa)) sel.add(new Option(nombreCorrida(c), c.nombre));
+  if (lista.some((c) => c.nombre === antes)) sel.value = antes;
+  $("ex-repetir").disabled = !sel.options.length;
+  if (window.corridas) corridas.mostrar(lista);
+}
+
+async function repetir(nombre) {
   pararRepeticion();
-  const r = await fetch("/api/repeticion?nombre=" + encodeURIComponent($("ex-rep").value));
+  const r = await fetch("/api/repeticion?nombre=" + encodeURIComponent(nombre || $("ex-rep").value));
   const j = await r.json();
   if (!r.ok) { aviso(j.error, "err"); return; }
   ex.repeticion = { lineas: j.lineas, i: 0 };
@@ -474,7 +485,9 @@ async function repetir() {
     if (!rep) return;
     if (rep.i >= rep.lineas.length) { pararRepeticion(); return; }
     const t = rep.lineas[rep.i++];
-    lineaExploracion(t, true);
+    const tieneFotos = rep.lineas.some((l) => l.startsWith("IMG "));
+    if (t.startsWith("IMG ")) dibujarFoto(t, "La foto que vio la red en esta corrida (64x48, grises).");
+    else lineaExploracion(t, !tieneFotos ? true : "con-fotos");
     const espera = /^# cámara en/.test(t) ? 1500 : /^# plan/.test(t) ? 900 : /^CREENCIA|^IMG/.test(t) ? 0 : 350;
     rep.timer = setTimeout(paso, espera / vel);
   };
@@ -501,6 +514,11 @@ $("ex-mirar").onclick = () => cmd("CAM");
 $("ex-stop").onclick = () => { pararRepeticion(); cmd("STOP"); };
 $("ex-enviar").onclick = () => $("b-enviar").click();
 $("ex-repetir").onclick = () => (ex.repeticion ? pararRepeticion() : repetir());
+window.repetirCorrida = (nombre) => {   // desde la pestaña Corridas
+  document.querySelector('.modos button[data-modo="modo-explorar"]').click();
+  if ([...$("ex-rep").options].some((o) => o.value === nombre)) $("ex-rep").value = nombre;
+  repetir(nombre);
+};
 $("ex-real").onchange = () => { dibujarExploracion(); estadisticas(); };
 
 async function cargarModelo() {
@@ -524,3 +542,34 @@ cargarRepeticiones().then(() => {   // ?repetir=<nombre> (o ?repetir) arranca un
 });
 cargarModelo();
 botonesExploracion();
+
+// ---------- pestaña «Corridas»: todas las exploraciones guardadas ----------
+window.corridas = {
+  mostrar(lista) {
+    const tarjeta = (c) => {
+      const d = document.createElement("div");
+      d.className = "co-tarjeta " + (c.exitosa ? "ok" : "mal");
+      d.innerHTML = `<div class="co-titulo"></div>
+        <div class="co-datos">
+          <span><b>${c.exitosa ? c.segundos + " s" : "—"}</b>tiempo</span>
+          <span><b>${c.consultas}</b>miradas</span>
+          <span><b>${c.fotos ? "sí" : "no"}</b>fotos reales</span>
+          <span><b>${c.tamano || "—"}</b>laberinto</span>
+        </div>
+        <p class="nota co-nota"></p>
+        <button class="primario">▶ Repetir</button>`;
+      d.querySelector(".co-titulo").textContent = nombreCorrida(c);
+      d.querySelector(".co-nota").textContent = c.nota;
+      d.querySelector("button").onclick = () => repetirCorrida(c.nombre);
+      return d;
+    };
+    const buenas = lista.filter((c) => c.exitosa), malas = lista.filter((c) => !c.exitosa);
+    $("co-buenas").replaceChildren(...buenas.map(tarjeta));
+    $("co-malas").replaceChildren(...malas.map(tarjeta));
+    $("co-n-buenas").textContent = buenas.length;
+    $("co-n-malas").textContent = malas.length;
+    if (!buenas.length) $("co-buenas").innerHTML = '<p class="nota">Todavía no hay corridas que lleguen a la meta.</p>';
+    if (!malas.length) $("co-malas").innerHTML = '<p class="nota">Ninguna.</p>';
+  },
+};
+if (ex.corridas) corridas.mostrar(ex.corridas);

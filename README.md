@@ -130,6 +130,12 @@ Una página en el navegador, sin dependencias ni internet (sirve en el sitio de 
 
 **Exploración con cámara · red neuronal:** el mapa que va armando el carro (paredes vistas, confirmadas, sin ver y el plan de A* animado), la foto exacta que vio la red, las 6 salidas y el diagrama de la red, las decisiones paso a paso y el acierto contra el mapa real. Cada corrida en vivo se guarda en `resultados/exploracion/` y se puede **repetir sin el carro** (`?modo=explorar&repetir=2026-12-14_meta_31s`). Detalle en [FASE2_CAMARA.md](docs/FASE2_CAMARA.md).
 
+**Corridas:** todas las exploraciones guardadas (las que llegaron a la meta y, aparte, las fallidas), con botón para repetirlas.
+
+**Entrenamiento:** reentrenar la red en el sitio sin terminal: el carro recorre el laberinto y se juntan fotos etiquetadas (se suman a las que había), se entrena en el PC viendo el acierto por época, y se compila y sube el firmware por Wi-Fi. Guarda el modelo anterior para volver a él.
+
+**Presentación:** diapositivas sobre la red neuronal (qué ve la cámara, los datos, la arquitectura, el entrenamiento, la inferencia en el S3, resultados y lo que sigue). También en `http://localhost:8000/presentacion`.
+
 **Mapa conocido:**
 - **Laberinto:** elegir un mapa de `maps/` (o dejarlo fijo con `?mapa=maps/fisicos/mapa1.txt` en la URL), mandarlo al carro, GO, Volver y STOP (también con la barra espaciadora). El carro se mueve en vivo sobre el mapa con la posición que reporta en cada tramo, y avisa si el carro tiene otro mapa o si su ruta no coincide con la de BFS en Python.
 - **Algoritmos:** ruta, acciones, costo, nodos expandidos y tiempo de cada planificador registrado; tocar una fila dibuja su ruta.

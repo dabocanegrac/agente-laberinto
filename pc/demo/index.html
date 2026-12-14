@@ -147,6 +147,31 @@ main.explorar { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
 .ex-evento.plan .ex-txt { color: var(--suave); }
 .ex-t { font-size: 11px; color: var(--suave); font-variant-numeric: tabular-nums; }
 .ex-leyenda i { height: 5px; }
+/* corridas */
+main.una { grid-template-columns: 1fr; }
+.co-grilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+.co-tarjeta { border: 1px solid var(--borde); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.co-tarjeta.ok { border-left: 4px solid var(--ok); } .co-tarjeta.mal { border-left: 4px solid var(--error); opacity: .85; }
+.co-titulo { font-weight: 600; }
+.co-datos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.co-datos span { font-size: 11px; color: var(--suave); } .co-datos b { display: block; font-size: 16px; color: var(--texto); font-variant-numeric: tabular-nums; }
+.co-nota { margin: 0; flex: 1; }
+.co-tarjeta button { align-self: flex-start; }
+details summary { cursor: pointer; color: var(--suave); margin: 18px 0 10px; font-weight: 600; }
+/* entrenamiento */
+main.entreno { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { main.entreno { grid-template-columns: 1fr; } }
+.en-paso { font-size: 12px; font-weight: 700; color: var(--acento); letter-spacing: .06em; }
+.en-galeria { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 12px; }
+.en-foto canvas { width: 100%; image-rendering: pixelated; border-radius: 6px; display: block; animation: entra .3s ease-out; }
+.en-foto div { font-size: 11px; color: var(--suave); font-family: var(--mono); margin-top: 3px; }
+#en-log { height: 220px; overflow-y: auto; font: 11.5px/1.45 var(--mono); background: var(--piso); border: 1px solid var(--borde); border-radius: 8px; padding: 6px 8px; margin-top: 10px; }
+#en-log .h { color: var(--suave); } #en-log .ok { color: var(--ok); } #en-log .err { color: var(--error); }
+#en-grafica { width: 100%; height: 120px; background: var(--piso); border: 1px solid var(--borde); border-radius: 8px; margin-top: 10px; }
+.progreso { height: 8px; border-radius: 4px; background: var(--rejilla); overflow: hidden; margin: 10px 0 4px; }
+.progreso div { height: 100%; width: 0; background: var(--acento); transition: width .4s; }
+/* presentación */
+#modo-presentacion iframe { width: 100%; height: calc(100vh - 130px); border: 1px solid var(--borde); border-radius: 12px; background: #0c0e11; }
 @media (prefers-reduced-motion: reduce) { #carro, #ex-carro { transition: none !important; } .toast { animation: none; } .ex-hormigas, .ex-nueva, #ex-arq.pulso .ex-capa { animation: none; } }
 </style>
 </head>
@@ -155,7 +180,10 @@ main.explorar { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
   <h1>Agente laberinto <small id="nombre-mapa"></small></h1>
   <nav class="modos" aria-label="Modo de la demo">
     <button class="activo" data-modo="modo-conocido">Mapa conocido</button>
-    <button data-modo="modo-explorar">Exploración con cámara · red neuronal</button>
+    <button data-modo="modo-explorar">Exploración con cámara</button>
+    <button data-modo="modo-corridas">Corridas</button>
+    <button data-modo="modo-entreno">Entrenamiento</button>
+    <button data-modo="modo-presentacion">Presentación</button>
   </nav>
   <div class="chips">
     <span class="chip" title="Conexión con el carro"><span class="punto" id="p-con"></span><span id="t-con">Buscando el carro…</span></span>
@@ -329,6 +357,64 @@ main.explorar { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
       <div id="ex-eventos"><span class="nota">Aquí aparece lo que va viendo y decidiendo.</span></div>
     </section>
   </div>
+</main>
+<main id="modo-corridas" class="modo una" hidden>
+  <section class="panel">
+    <h2>Corridas de exploración guardadas</h2>
+    <p class="nota" style="margin-top:-4px">Cada <b>EXPLORAR</b> que llega a la meta se guarda sola (con las fotos que vio la red) en <code>resultados/exploracion/</code> y se puede repetir sin el carro. Las que no llegan quedan aparte, también para repetirlas y explicar qué pasó.</p>
+    <h3 style="font-size:14px;margin:14px 0 10px">🏁 Llegaron a la meta (<span id="co-n-buenas">0</span>)</h3>
+    <div class="co-grilla" id="co-buenas"></div>
+    <details><summary>Fallidas (<span id="co-n-malas">0</span>)</summary><div class="co-grilla" id="co-malas"></div></details>
+  </section>
+</main>
+
+<main id="modo-entreno" class="modo entreno" hidden>
+  <section class="panel">
+    <div class="en-paso">PASO 1</div>
+    <h2>Juntar fotos con el carro</h2>
+    <p class="nota">El carro recorre todas las celdas del mapa elegido en «Mapa conocido» (desde la salida) y en cada parada se guardan fotos de la cámara, etiquetadas con las paredes que dice el mapa. Se <b>suman</b> a las que ya hay: en un sitio nuevo (otro piso, otra luz) la red aprende el sitio sin olvidar el anterior.</p>
+    <div class="fila">
+      <label class="campo">Fotos por parada <input type="number" id="en-tomas" value="2" min="1" max="4"></label>
+      <label class="campo">Pausa (ms) <input type="number" id="en-pausa" value="1500" min="600" step="100"></label>
+    </div>
+    <div class="fila">
+      <button class="primario" id="en-juntar" disabled>▶ Recorrer y fotografiar</button>
+      <button class="peligro" id="en-parar" disabled>■ Parar</button>
+    </div>
+    <div class="progreso"><div id="en-barra"></div></div>
+    <div class="nota">Esta vuelta: <span id="en-sesion">—</span> · Total de fotos: <b id="en-total">—</b></div>
+    <div class="en-galeria" id="en-galeria"></div>
+  </section>
+  <section class="panel">
+    <div class="en-paso">PASO 2</div>
+    <h2>Entrenar la red</h2>
+    <p class="nota">Entrena en este computador con todas las fotos (80 % para aprender, 20 % para validar), la cuantiza a int8 y la deja en <code>modelo.h</code>. El modelo anterior queda guardado por si el nuevo sale peor.</p>
+    <div class="fila">
+      <label class="campo">Épocas <input type="number" id="en-epocas" value="40" min="5" max="200"></label>
+      <label class="campo"><input type="checkbox" id="en-fuerte"> Aumento fuerte</label>
+    </div>
+    <div class="fila">
+      <button class="primario" id="en-entrenar">🧠 Entrenar</button>
+      <button id="en-restaurar" disabled>↩ Volver al modelo anterior</button>
+      <span class="nota" id="en-epoca"></span>
+    </div>
+    <svg id="en-grafica" viewBox="0 0 400 120" preserveAspectRatio="none" aria-label="Acierto en validación por época"></svg>
+    <div class="nota">Acierto en validación por época.</div>
+    <div class="ex-barras" id="en-resultado" style="grid-template-columns:1fr"></div>
+    <p class="nota" id="en-modelo"></p>
+  </section>
+  <section class="panel">
+    <div class="en-paso">PASO 3</div>
+    <h2>Subir al carro</h2>
+    <p class="nota">Compila el firmware del carro con el modelo nuevo (necesita <code>arduino-cli</code> y el core esp32) y lo sube por Wi-Fi. El carro se reinicia: la cámara tarda ~1,5 min en volver a su red. Después, «Mirar» en la pestaña de exploración para probarlo.</p>
+    <div class="fila"><button class="primario" id="en-subir" disabled>⬆ Compilar y subir</button><span class="nota" id="en-ocupado"></span></div>
+    <div id="en-log"></div>
+  </section>
+</main>
+
+<main id="modo-presentacion" class="modo una" hidden>
+  <div class="fila" style="margin-bottom:8px"><span class="nota">Flechas o clic para avanzar.</span><span class="separador"></span><a href="/presentacion" target="_blank" class="nota">Abrir en pantalla completa ↗</a></div>
+  <iframe id="presentacion" title="Presentación de la red neuronal" loading="lazy" data-src="/presentacion"></iframe>
 </main>
 <div id="avisos"></div>
 
@@ -669,6 +755,7 @@ function actualizarBotones() {
   $("p-fase").className = "punto " + (mov ? "aviso" : "");
   $("t-fase").textContent = !c ? "—" : mov ? (e.enRuta ? "En ruta" : "Moviéndose") : "Quieto";
   if (window.explorador) explorador.botones();
+  if (window.entreno) entreno.botones();
 }
 
 $("sel-mapa").onchange = cargarMapa;
@@ -714,6 +801,8 @@ document.querySelectorAll(".pestanas button").forEach((b) => (b.onclick = () => 
 document.querySelectorAll(".modos button").forEach((b) => (b.onclick = () => {
   document.querySelectorAll(".modos button").forEach((x) => x.classList.toggle("activo", x === b));
   document.querySelectorAll(".modo").forEach((m) => (m.hidden = m.id !== b.dataset.modo));
+  const ifr = $("presentacion");
+  if (b.dataset.modo === "modo-presentacion" && !ifr.src) ifr.src = ifr.dataset.src;
   try { localStorage.setItem("modo", b.dataset.modo); } catch (_) {}
 }));
 document.addEventListener("keydown", (ev) => {   // barra espaciadora = STOP, para la demo
@@ -756,6 +845,7 @@ function escuchar() {
     const d = JSON.parse(ev.data);
     if (d.tipo === "estado") conexion(d.conectado, d.ip);
     else if (d.tipo === "enviado") registrar("› " + d.texto, "env", d.t, d.auto);
+    else if (d.tipo === "entreno") { if (window.entreno) entreno.evento(d); }
     else if (d.tipo === "linea") {
       const t = d.texto;
       registrar(t, t.startsWith("ERR") || t.startsWith("# ERR") ? "err" : t.startsWith("#") ? "h" : t.startsWith("OK") ? "ok" : "", d.t);
@@ -775,9 +865,11 @@ cargarMapas().then(() => { if (!new URLSearchParams(location.search).has("sin_ev
 actualizarBotones();
 </script>
 <script src="/explorar.js"></script>
+<script src="/entreno.js"></script>
 <script>
 try {   // volver al modo que estaba abierto (o ?modo=explorar)
-  const modo = new URLSearchParams(location.search).get("modo") === "explorar" ? "modo-explorar" : localStorage.getItem("modo");
+  const pedido = new URLSearchParams(location.search).get("modo");
+  const modo = pedido ? "modo-" + pedido : localStorage.getItem("modo");
   if (modo) document.querySelector(`.modos button[data-modo="${modo}"]`)?.click();
 } catch (_) {}
 </script>
