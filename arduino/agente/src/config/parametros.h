@@ -7,7 +7,12 @@
 // en ~22 s, sin pulsos. Con otra celda u otro piso hay que recalibrar t_celda y pwm_aprox (docs/HANDOFF.md).
 
 struct Parametros {
-  int t_celda   = 373;  // ms para avanzar una celda (a pwm)
+  int t_celda   = 301;  // ms por celda (a pwm); 373 sin la cámara (13/12)
+  // ms que se suman UNA vez por avance: un avance de n celdas dura n * t_celda + t_arranque (mínimo 50 ms).
+  // Negativo = descuenta lo que sigue deslizando al frenar. Con la cámara encima (14/12, t_freno 250): 1 celda
+  // = 21 cm y 2 = 44 cm con t_celda 301 y t_arranque 65 (antes, sin cámara: 373 y 0).
+  int t_arranque = 65;
+  int giro_comp = 0;    // % que se le baja a la rueda derecha al girar en el sitio (es más fuerte: el carro se corría)
   int t_giro    = 900;  // ms para girar 90° sin giroscopio; con giroscopio, 3 x t_giro es el límite de un giro
   int pwm       = 168;  // PWM de avance (0-255)
   int pwm_giro  = 154;  // PWM con que arranca el giro y de los pulsos de corrección
@@ -23,8 +28,8 @@ struct Parametros {
   int t_lat      = 300;
   int umbral    = 100;  // escala 0-1000: > umbral = negro (blanco ~35-76, cinta aislante ~750-960)
   int t_alinear = 0;    // ms que sigue avanzando después de que el frontal ve la línea de enfrente
-  int t_freno   = 80;   // ms de freno al final de cada movimiento
-  int pausa     = 200;  // ms quieto entre movimientos (y antes de medir el giro para los pulsos)
+  int t_freno   = 250;  // ms de freno en corto al final de cada movimiento (80 sin la cámara; con el peso seguía rodando)
+  int pausa     = 300;  // ms quieto entre movimientos (y antes de medir el giro para los pulsos); >= t_freno
   int pwm_freno = 0;    // contramarcha durante t_freno; 0 = freno en corto (firme con el DRV8833, débil con el L298N)
   int pwm_aprox = 140;  // PWM en la última celda antes de una pared: el eje para a ~11 cm de la cinta, así al girar
                         // el lateral queda adentro de esa línea (115 queda corto y se tuerce; 150 → 10 cm; 168 → 8 cm)
@@ -64,7 +69,8 @@ struct DefParametro {
 };
 
 const DefParametro DEF_PARAMETROS[] = {
-  {"t_celda", &Parametros::t_celda},     {"t_giro", &Parametros::t_giro},
+  {"t_celda", &Parametros::t_celda},     {"t_arranque", &Parametros::t_arranque},
+  {"t_giro", &Parametros::t_giro},       {"giro_comp", &Parametros::giro_comp},
   {"pwm", &Parametros::pwm},             {"pwm_giro", &Parametros::pwm_giro},
   {"comp", &Parametros::comp},           {"kp", &Parametros::kp},
   {"umbral", &Parametros::umbral},       {"t_alinear", &Parametros::t_alinear},

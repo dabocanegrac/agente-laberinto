@@ -35,6 +35,10 @@ const int ADC_MAX = 4095;
 
 const uint8_t PIN_LED = 48;  // RGB (WS2812)
 
+// UART con la ESP32-CAM (115200): GPIO14 (TX) de la cámara -> RX del S3; GPIO13 (RX) de la cámara <- TX del S3.
+const uint8_t PIN_CAM_RX = 11;
+const uint8_t PIN_CAM_TX = 12;
+
 // Voltaje del pack (después del interruptor general): divisor 24k al + / 10k a GND, 100 nF en el pin.
 // V_pin = V_bat / 3.4: 8.4 V -> 2.47 V (ADC1, se puede leer con el Wi-Fi prendido).
 const uint8_t PIN_BAT = 1;

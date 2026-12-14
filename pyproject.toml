@@ -10,6 +10,7 @@ dev = ["pytest>=8", "ziglang"]   # ziglang: compilador de C++ para test_planner_
 imprimir = ["reportlab"]
 simulador = ["matplotlib"]
 cable = ["pyserial"]
+red = ["tensorflow", "numpy"]   # pc.red.entrenar: entrena la red de paredes y la exporta al S3
 
 [tool.pytest.ini_options]
 testpaths = ["pc/tests"]

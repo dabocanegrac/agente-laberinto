@@ -24,6 +24,7 @@ agente-laberinto/
 │   ├── simulador.py      # python -m pc.simulador <mapa>: dibuja el mapa y anima la ruta
 │   ├── comparar.py       # python -m pc.comparar: todos los algoritmos en todos los mapas → resultados/
 │   ├── enviar.py         # python -m pc.enviar <mapa>: manda el mapa al carro
+│   ├── camara.py         # python -m pc.camara: encuentra la cámara (hotspot o agente-cam) y abre el visor
 │   ├── imprimir.py       # python -m pc.imprimir <mapa>: PDF para el plotter o para armarlo
 │   ├── demo.py + demo/   # python -m pc.demo: interfaz web de la demo (mapa, algoritmos, carro en vivo)
 │   └── tests/            # corren solos con todos los algoritmos y todos los mapas
